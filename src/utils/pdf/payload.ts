@@ -1,7 +1,7 @@
 import * as a from 'asn1js'
 import * as p from 'pkijs'
 import { sm2 } from 'sm-crypto'
-import { algorithm, buf, certificate, der, name, schema, smPublic, O } from '../pki/core'
+import { algorithm, buf, certificate, der, name, readDsaSignature, schema, smPublic, O } from '../pki/core'
 import { bytesToHex, decodeMaterial } from '../crypto/material-format'
 import { decodeSm2SignatureDer, encodeSm2SignatureDer } from '../crypto/asn1/sm2'
 import { Sm3Stream } from '../crypto/sm3-stream'
@@ -115,22 +115,10 @@ function selectedSm2Key(cert: p.Certificate | undefined, options: PdfVerifyOptio
 function checkExternalCertificate(cert: p.Certificate | undefined, external: p.Certificate | undefined) {
   if (cert && external && !equal(der(cert), der(external))) throw new Error('输入证书与内嵌签名者证书不一致 / Supplied certificate differs from embedded signer certificate')
 }
-function strictDsaSignature(signature: Uint8Array) {
-  const values = sequence(schema(signature))
-  if (values.length !== 2) throw new Error('签名必须包含两个整数 / Signature must contain two integers')
-  for (const value of values) {
-    if (!(value instanceof a.Integer)) throw new Error('签名分量必须为整数 / Signature components must be integers')
-    const bytes = value.valueBlock.valueHexView
-    if (!bytes.length || bytes.length > 67 || bytes[0] & 0x80 || bytes.every(byte => byte === 0) || bytes.length > 1 && bytes[0] === 0 && !(bytes[1] & 0x80)) throw new Error('签名整数不是规范正整数 / Signature integer is not a canonical positive integer')
-  }
-  // Re-encoding without decoded long-form lengths enforces minimal DER lengths.
-  const canonical = new Uint8Array(new a.Sequence({ value: values.map(value => new a.Integer({ valueHex: buf((value as a.Integer).valueBlock.valueHexView) })) }).toBER(false))
-  if (!equal(canonical, signature)) throw new Error('签名不是规范 DER / Signature is not canonical DER')
-}
 function sm2Verify(content: Uint8Array, signature: Uint8Array, key: string, userId?: string, allowRaw = false) {
   let raw = signature
   if (!allowRaw || signature.length !== 64) {
-    strictDsaSignature(signature)
+    readDsaSignature(signature)
     const { r, s } = decodeSm2SignatureDer(signature)
     if (!equal(encodeSm2SignatureDer({ r, s }), signature)) throw new Error('SM2 签名不是规范 DER / SM2 signature is not canonical DER')
     raw = new Uint8Array(64); raw.set(r); raw.set(s, 32)
@@ -218,7 +206,7 @@ async function verifyCms(encoded: Uint8Array, content: Uint8Array, options: PdfV
       if (!pss && signer.signatureAlgorithm.algorithmParams && !(signer.signatureAlgorithm.algorithmParams instanceof a.Null)) throw new PdfUnsupported('不支持 CMS 签名算法参数 / Unsupported CMS signature parameters')
       if (kind === 'ECDSA') {
         if (signer.signatureAlgorithm.algorithmParams) throw new Error('ECDSA 签名算法参数必须缺省 / ECDSA signature parameters must be absent')
-        strictDsaSignature(signature)
+        readDsaSignature(signature)
       }
       valid = await p.getCrypto(true).verifyWithPublicKey(buf(message), new a.OctetString({ valueHex: buf(signature) }), cert.subjectPublicKeyInfo, signer.signatureAlgorithm, hash) && valid
     }

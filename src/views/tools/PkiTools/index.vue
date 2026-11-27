@@ -19,6 +19,7 @@ const tool = computed(() => localPkiTools.find(item => item.mode === props.mode)
 const fresh = (): PkiInput => ({ mode: props.mode, action: 'create', algorithm: 'SM2', rsaBits: 2048, commonName: '', organization: '', country: 'CN', sans: '', ca: false, days: 365, privateKey: '', privateKeyPassword: '', cert: '', issuer: '', roots: '', intermediates: '', csr: '', password: '', alias: 'signer', content: new Uint8Array(), encoded: '', encoding: 'auto', signatureMode: 'SM2', userId: '1234567812345678' })
 const form = reactive(fresh()), busy = ref(false), error = ref(''), result = ref<PkiResult>(), contentText = ref(''), contentFile = ref<File>(), useFile = ref(false)
 const inputEpoch = ref(0)
+const readingCsr = ref(false)
 const createMode = computed(() => ['csr-create', 'self-signed-certificate'].includes(props.mode))
 const cipherMode = computed(() => ['certificate-encrypt', 'certificate-envelope'].includes(props.mode))
 const needCert = computed(() => !['csr-create', 'csr-parse', 'self-signed-certificate'].includes(props.mode) && !(props.mode === 'certificate-encrypt' && form.action === 'open'))
@@ -35,9 +36,10 @@ watch(() => props.mode, reset, { immediate: true })
 watch(() => form.action, () => { cancel(); inputEpoch.value++; encodedImportVersion++; result.value = undefined; error.value = '' })
 watch(() => form.encoded, () => { encodedImportVersion++ }, { flush: 'sync' })
 watch([form, contentText, contentFile, useFile], () => { result.value = undefined }, { deep: true })
+watch(readingCsr, reading => { if (reading) { result.value = undefined; error.value = '' } }, { flush: 'sync' })
 onBeforeUnmount(reset)
 async function execute() {
-  if (busy.value) return
+  if (busy.value || readingCsr.value) return
   result.value = undefined; error.value = ''; busy.value = true
   const version = ++requestVersion
   try {
@@ -109,7 +111,8 @@ async function chooseEncoded(event: Event) {
             <label v-if="mode === 'self-signed-certificate'" class="block text-sm space-y-2"><span>{{ tr('有效期（天）', 'Validity (days)') }}</span><input v-model.number="form.days" type="number" min="1" max="36500" required class="tool-input" /></label>
           </template>
           <PkiMaterialInput v-if="needCert" v-model="form.cert" :label="mode === 'pkcs12-create' ? tr('证书及证书链', 'Certificate and chain') : tr('证书', 'Certificate')" header="CERTIFICATE" :multiple="mode === 'pkcs12-create'" />
-          <PkiMaterialInput v-if="mode === 'csr-parse'" v-model="form.csr" label="CSR" header="CERTIFICATE REQUEST" />
+          <PkiMaterialInput v-if="mode === 'csr-parse'" v-model="form.csr" v-model:reading="readingCsr" label="CSR" header="CERTIFICATE REQUEST"
+            file-accept=".p10,.csr,.req,.pem,.der,.txt" :hint="tr('或粘贴 PEM / Base64 / Hex', 'Or paste PEM / Base64 / Hex')" @imported="execute" />
           <PkiMaterialInput v-if="mode === 'certificate-verify' && form.action === 'certificate'" v-model="form.issuer" :label="tr('签发者证书（自签证书可留空）', 'Issuer certificate (optional for self-signed)')" header="CERTIFICATE" optional />
           <template v-if="mode === 'certificate-chain'">
             <PkiMaterialInput v-model="form.intermediates" :label="tr('中间证书', 'Intermediate certificates')" header="CERTIFICATE" multiple optional />
@@ -136,12 +139,12 @@ async function chooseEncoded(event: Event) {
           <p v-if="mode === 'certificate-encrypt'" class="text-xs text-muted-foreground">{{ tr('RSA 使用 OAEP / SHA-256，适合短数据；SM2 输出 ASN.1 DER 密文。大文件请使用证书数字信封。', 'RSA uses OAEP / SHA-256 for short data; SM2 outputs ASN.1 DER ciphertext. Use a digital envelope for large files.') }}</p>
           <p v-if="mode === 'certificate-envelope'" class="text-xs text-muted-foreground">{{ tr('单接收者 CMS：RSA-OAEP + AES-256-CBC 或 SM2 + SM4-CBC。信封提供保密性，不包含发送者签名；解密成功不等于已验签。', 'Single-recipient CMS: RSA-OAEP + AES-256-CBC or SM2 + SM4-CBC. Envelopes provide confidentiality without a sender signature; decryption is not signature verification.') }}</p>
         </fieldset>
-        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
+        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingCsr || (mode === 'csr-parse' && !form.csr.trim())">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
       <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" aria-live="polite">
         <h2 class="text-lg font-semibold">{{ tr('处理结果', 'Result') }}</h2>
-        <p v-if="!result" class="text-sm text-muted-foreground">{{ mode === 'csr-parse' ? tr('导入或粘贴 CSR 后，点击「解析并验签」查看检测结果。', 'Import or paste a CSR, then select Inspect and verify to view the checks.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
+        <p v-if="!result" class="text-sm text-muted-foreground">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
         <template v-else>
           <p v-if="result.status !== undefined" role="status" class="font-medium" :class="result.status ? 'text-green-700 dark:text-green-400' : 'text-destructive'">{{ result.status ? tr('验证通过（仅限下列检查范围）', 'Verification passed (within the scope below)') : tr('验证未通过', 'Verification failed') }}</p>
           <p v-if="mode === 'self-signed-certificate'" class="text-sm text-muted-foreground">{{ tr('自签证书不会自动获得操作系统或浏览器信任。', 'Self-signed certificates are not automatically trusted by operating systems or browsers.') }}</p>

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { readFile, mkdtemp, rm, mkdir } from 'node:fs/promises'
 import { resolve, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as p from 'pkijs'
 
 const require = createRequire(import.meta.url), root = fileURLToPath(new URL('..', import.meta.url))
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
@@ -63,6 +64,42 @@ try {
   await main.getByRole('textbox', { name: 'OCSP 响应', exact: true }).fill(response)
   await run(false); assert.match(await main.getByRole('status').innerText(), /检查通过/)
   assert.equal(await main.getByText('Nonce 绑定', { exact: true }).count(), 1)
+  await main.getByLabel('操作', { exact: true }).selectOption('crl-inspect')
+  await main.getByRole('button', { name: '清空材料' }).click()
+  const caKey = await api.generateIdentity('ECDSA')
+  const caBytes = await api.createCertificate(caKey, { commonName: 'Browser CRL CA', country: 'CN', ca: true }, { certificate: issuer, identity: issuerKey })
+  const ca = api.certificate(api.pem(caBytes, 'CERTIFICATE'))
+  const crl = new p.CertificateRevocationList({ version: 1, issuer: ca.subject, thisUpdate: new p.Time({ value: new Date(Date.now() - 60000) }),
+    revokedCertificates: [new p.RevokedCertificate({ userCertificate: issuer.serialNumber, revocationDate: new p.Time({ value: new Date(Date.now() - 86400000) }) })] })
+  await crl.sign(caKey.key, 'SHA-256')
+  const dropFile = (label, filename, bytes) => main.getByLabel(label, { exact: true }).evaluate((input, file) => {
+    const data = new DataTransfer()
+    data.items.add(new File([Uint8Array.from(file.bytes)], file.filename))
+    input.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
+  }, { filename, bytes: Array.from(bytes) })
+  await dropFile('选择 CRL 文件', 'issuer.crl', api.der(crl))
+  await main.getByRole('button', { name: '解析 CRL', exact: true }).click()
+  const table = main.getByRole('table', { name: 'CRL 文件检测' })
+  await table.waitFor()
+  assert.equal(await table.getByRole('row').count(), 8)
+  assert.match(await table.getByRole('row', { name: /CRL 签名验证/ }).innerText(), /未验证/)
+  assert.match(await table.getByRole('row', { name: /DN 项编码/ }).innerText(), /CN=UTF8String, C=PrintableString/)
+  await main.getByText('吊销记录 (1)', { exact: true }).click()
+  assert.ok(await main.getByRole('columnheader', { name: '证书序列号（Hex）' }).isVisible())
+  await dropFile('选择 签发者 CA 证书 文件', 'signing-ca.pem', Buffer.from(api.pem(caBytes, 'CERTIFICATE')))
+  await main.getByRole('button', { name: '解析并验签', exact: true }).click()
+  await main.getByRole('status').filter({ hasText: '检查通过' }).waitFor()
+  assert.match(await table.getByRole('row', { name: /CRL 签名验证/ }).innerText(), /通过/)
+  assert.match(await table.getByRole('row', { name: /DN 一致性/ }).innerText(), /通过/)
+  if (process.env.PKI_CRL_SCREENSHOT) await table.screenshot({ path: process.env.PKI_CRL_SCREENSHOT })
+  const damaged = api.der(crl)
+  damaged[damaged.length - 1] ^= 1
+  await dropFile('选择 CRL 文件', 'changed.crl', damaged)
+  await main.getByText('changed.crl', { exact: true }).waitFor()
+  await main.getByRole('button', { name: '解析并验签', exact: true }).click()
+  await main.getByRole('status').filter({ hasText: '检查未通过' }).waitFor()
+  assert.match(await table.getByRole('row', { name: /CRL 签名验证/ }).innerText(), /未通过/)
+  assert.match(await table.getByRole('row', { name: /DN 一致性/ }).innerText(), /通过/)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.evaluate(() => { localStorage.setItem('locale', 'en'); localStorage.setItem('theme', 'dark') })
   for (const route of ['pdf-verify', 'offline-revocation']) {
@@ -71,7 +108,7 @@ try {
     assert.equal(await main.getByText(/^tools\./).count(), 0)
   }
   assert.deepEqual(errors, []); assert.deepEqual(remote, [])
-  console.log('PASS: PDF Worker verifies eight fixtures, detects unsigned/appended files, exports report; offline OCSP request → response → verification; mobile/English; zero API/external requests')
+  console.log('PASS: PDF verification, offline OCSP, CRL drag-and-drop inspection and signature checks with a single intermediate CA, tampering, mobile/English; zero API/external requests')
 } finally {
   await browser.close()
   assert.ok(resolve(temp).startsWith(tempRoot + sep)); await rm(temp, { recursive: true, force: true })

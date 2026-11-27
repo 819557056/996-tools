@@ -61,8 +61,26 @@ try {
   const csrHex = await artifact('CSR'), keyHex = await artifact('私钥 / Private key')
   const keyPem = pem(keyHex, 'PRIVATE KEY')
   assert.ok(keyHex.length > 64)
-  await goto('csr-parse'); await main.getByRole('textbox', { name: 'CSR', exact: true }).fill(pem(csrHex, 'CERTIFICATE REQUEST'))
-  await run('解析并验签'); assert.match(await main.getByRole('status').innerText(), /验证通过/)
+  await goto('csr-parse')
+  const csrPicker = main.getByLabel('选择 CSR 文件', { exact: true })
+  const derFile = { name: 'binary.p10', mimeType: 'application/octet-stream', buffer: Buffer.from(csrHex, 'hex') }
+  await delayedImport(csrPicker, derFile, async () => {
+    assert.ok(await main.getByRole('button', { name: '解析并验签' }).isDisabled())
+    await main.getByRole('button', { name: '清空材料' }).click()
+  })
+  assert.equal(await main.getByRole('textbox', { name: 'CSR', exact: true }).inputValue(), '')
+  assert.equal(await main.getByRole('status').count(), 0)
+  for (const file of [
+    derFile,
+    { name: 'request.csr', mimeType: 'text/plain', buffer: Buffer.from(pem(csrHex, 'CERTIFICATE REQUEST')) },
+    { name: 'request-base64.txt', mimeType: 'text/plain', buffer: Buffer.from(derFile.buffer.toString('base64')) },
+    { name: 'request-hex.txt', mimeType: 'text/plain', buffer: Buffer.from(csrHex) },
+  ]) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), csrPicker.click()])
+    await chooser.setFiles(file)
+    await main.getByText(file.name, { exact: true }).waitFor()
+    await main.getByRole('status').filter({ hasText: '验证通过' }).waitFor()
+  }
   const inspection = main.getByRole('table', { name: 'CA申请文件检测' })
   assert.equal(await inspection.getByRole('row').count(), 7)
   assert.match(await inspection.getByRole('row', { name: /签名算法及OID/ }).innerText(), /SM3WithSM2[\s\S]*1\.2\.156\.10197\.1\.501/)
@@ -71,6 +89,12 @@ try {
   assert.equal(await main.getByText('申请主体', { exact: true }).count(), 1)
   assert.equal(await main.getByText('DNS: browser.example.test', { exact: true }).count(), 1)
   assert.equal(await main.getByText('IP: 127.0.0.1', { exact: true }).count(), 1)
+  await csrPicker.setInputFiles({ ...derFile, buffer: Buffer.alloc(0) })
+  await main.getByRole('alert').filter({ hasText: '文件内容不能为空' }).waitFor()
+  assert.equal(await main.getByRole('status').count(), 0)
+  assert.equal(await main.getByRole('textbox', { name: 'CSR', exact: true }).inputValue(), '')
+  await csrPicker.setInputFiles(derFile)
+  await main.getByRole('status').filter({ hasText: '验证通过' }).waitFor()
   const damaged = Buffer.from(csrHex, 'hex')
   damaged[damaged.length - 1] ^= 1
   await main.getByRole('textbox', { name: 'CSR', exact: true }).fill(pem(damaged.toString('hex'), 'CERTIFICATE REQUEST'))

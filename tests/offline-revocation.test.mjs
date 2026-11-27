@@ -8,6 +8,7 @@ import { createPrivateKey, createPublicKey, verify } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import * as a from 'asn1js'
 import * as p from 'pkijs'
+import { sm2 } from 'sm-crypto'
 
 const require = createRequire(import.meta.url), root = fileURLToPath(new URL('..', import.meta.url)), tempRoot = resolve(root, 'tmp')
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
@@ -137,6 +138,58 @@ test('CRL signature, issuer, times and serial lookup; delta/indirect CRLs reject
   crl.crlExtensions = new p.Extensions({ extensions: [new p.Extension({ extnID: '2.5.29.27', extnValue: new a.Integer({ value: 1 }).toBER(false) })] })
   await crl.sign(identity.key, 'SHA-256')
   await assert.rejects(api.inspectCrl(asText(crl), issuer), /complete direct CRLs/)
+})
+
+test('CRL inspection accepts a lone intermediate CRL signer with only cRLSign usage and keeps mismatches distinct', async () => {
+  const root = fixtures.get('RSA'), key = await api.generateIdentity('ECDSA')
+  const signer = cert(await api.createCertificate(key, { commonName: 'CRL signer', country: 'CN', ca: true }, { certificate: root.issuer, identity: root.identity }))
+  signer.extensions.find(ext => ext.extnID === '2.5.29.15').extnValue = new a.OctetString({ valueHex: new a.BitString({ valueHex: Uint8Array.of(2).buffer, unusedBits: 1 }).toBER(false) })
+  await signer.sign(root.identity.key, 'SHA-256')
+  const crl = new p.CertificateRevocationList({ version: 1, issuer: signer.subject, thisUpdate: new p.Time({ value: times().thisUpdate }) })
+  await crl.sign(key.key, 'SHA-256')
+  const input = { mode: 'crl-inspect', crl: asText(crl), issuer: '', target: '', userId: '1234567812345678' }
+  const parsed = await api.runRevocation(input)
+  assert.equal(parsed.valid, undefined)
+  assert.equal(parsed.crlInspection.signatureValid, undefined)
+  assert.equal(parsed.crlInspection.issuerMatches, undefined)
+  assert.deepEqual(parsed.crlInspection.dn.flat().map(x => [x.field, x.encoding]), [['CN', 'UTF8String'], ['C', 'PrintableString']])
+  const checked = await api.runRevocation({ ...input, issuer: asText(signer) })
+  assert.equal(checked.valid, true)
+  assert.equal(checked.crlInspection.version, 1)
+  assert.equal(checked.crlInspection.issuerMatches, true)
+  assert.equal(checked.crlInspection.signatureValid, true)
+  assert.ok(checked.crlInspection.parts.r && checked.crlInspection.parts.s)
+  const wrong = await api.runRevocation({ ...input, issuer: asText(root.issuer) })
+  assert.equal(wrong.valid, false)
+  assert.equal(wrong.crlInspection.issuerMatches, false)
+  const invalidCert = await api.runRevocation({ ...input, issuer: '3000' })
+  assert.equal(invalidCert.valid, false)
+  assert.ok(invalidCert.details.certificateError && invalidCert.crlInspection.dn.length)
+  const invalidCrl = await api.runRevocation({ ...input, crl: asText(signer) })
+  assert.ok(invalidCrl.crlInspection.formatError)
+  const changed = Buffer.from(input.crl, 'hex')
+  changed[changed.length - 1] ^= 1
+  const tampered = await api.runRevocation({ ...input, crl: hex(changed), issuer: asText(signer) })
+  assert.equal(tampered.crlInspection.issuerMatches, true)
+  assert.equal(tampered.crlInspection.signatureValid, false)
+})
+
+test('CRL reports SM2 R and S, custom userId verification and freshness separately', async () => {
+  const { issuer, identity } = fixtures.get('SM2'), userId = 'crl-test-id'
+  const id = new p.AlgorithmIdentifier({ algorithmId: api.O.smSign })
+  const crl = new p.CertificateRevocationList({ version: 1, issuer: issuer.subject, signature: id, signatureAlgorithm: id,
+    thisUpdate: new p.Time({ value: new Date('2020-01-01') }), nextUpdate: new p.Time({ value: new Date('2021-01-01') }) })
+  crl.tbsView = new Uint8Array(crl.toSchema(true).valueBlock.value[0].toBER(false))
+  const encoded = sm2.doSignature(Array.from(crl.tbsView), identity.scalar, { hash: true, der: true, publicKey: api.smPublic(identity.publicInfo), userId })
+  crl.signatureValue = new a.BitString({ valueHex: api.buf(Buffer.from(encoded, 'hex')) })
+  const input = { mode: 'crl-inspect', crl: asText(crl), issuer: asText(issuer), target: '', userId }
+  const result = await api.runRevocation(input)
+  assert.equal(result.valid, false)
+  assert.equal(result.details.timeValid, false)
+  assert.equal(result.crlInspection.signatureValid, true)
+  assert.equal(result.crlInspection.signatureName, 'SM3WithSM2')
+  for (const value of Object.values(result.crlInspection.parts)) assert.match(value, /^[a-f0-9]{64}$/)
+  assert.equal((await api.runRevocation({ ...input, userId: 'wrong-id' })).crlInspection.signatureValid, false)
 })
 
 test('OpenSSL independently verifies RSA/ECDSA OCSP signature, nonce, CertID and status', { skip: !process.env.PKI_OPENSSL }, async () => {

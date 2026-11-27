@@ -18,6 +18,20 @@ export function schema(bytes: Uint8Array, maxBytes = MAX_CONTENT_BYTES) {
   if (result.offset !== bytes.length) throw new Error('无效的 ASN.1 或包含多余数据 / Invalid ASN.1 or trailing bytes')
   return result.result
 }
+/** Decode the two canonical positive DER integers used by ECDSA and SM2. */
+export function readDsaSignature(bytes: Uint8Array) {
+  const pair = schema(bytes)
+  if (!(pair instanceof a.Sequence) || pair.valueBlock.value.length !== 2) throw new Error('签名应包含 R 和 S / Expected signature components R and S')
+  const integers = pair.valueBlock.value.map(node => {
+    if (!(node instanceof a.Integer)) throw new Error('签名分量须为整数 / Signature component must be an integer')
+    const value = node.valueBlock.valueHexView
+    if (!value.length || value.length > 67 || value[0] & 0x80 || value.every(byte => byte === 0) || value.length > 1 && value[0] === 0 && !(value[1] & 0x80)) throw new Error('签名分量不是规范正整数 / Invalid positive signature component')
+    return new a.Integer({ valueHex: buf(value) })
+  })
+  const canonical = new Uint8Array(new a.Sequence({ value: integers }).toBER(false))
+  if (canonical.length !== bytes.length || !canonical.every((value, index) => value === bytes[index])) throw new Error('签名不是规范 DER / Signature is not canonical DER')
+  return integers.map(integer => bytesToHex(integer.valueBlock.valueHexView).replace(/^00/, ''))
+}
 export function certificates(text: string): p.Certificate[] {
   const blocks = text.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)
   if (blocks && text.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, '').trim()) throw new Error('证书包中包含无效内容 / Invalid certificate bundle')
@@ -202,7 +216,7 @@ export async function createCsr(identity: Identity, options: SubjectOptions, use
 }
 export function name(dn: p.RelativeDistinguishedNames) { return dn.typesAndValues.map(item => `${({ '2.5.4.3': 'CN', '2.5.4.10': 'O', '2.5.4.6': 'C' } as Record<string, string>)[item.type] ?? item.type}=${item.value.valueBlock.value}`).join(', ') }
 
-function inspectSubject(dn: p.RelativeDistinguishedNames) {
+export function inspectSubject(dn: p.RelativeDistinguishedNames) {
   // typesAndValues flattens multi-valued RDNs. The original SETs preserve their grouping.
   return dn.toSchema().valueBlock.value.map(set => {
     if (!(set instanceof a.Set)) throw new Error('无效的 DN 项 / Invalid RDN')
@@ -217,7 +231,7 @@ function inspectSubject(dn: p.RelativeDistinguishedNames) {
   })
 }
 
-const csrSignatureAlgorithms: Record<string, [name: string, key: Algorithm]> = {
+export const signatureAlgorithms: Record<string, [name: string, key: Algorithm]> = {
   [O.smSign]: ['SM3WithSM2', 'SM2'],
   [O.rsaSign]: ['SHA256withRSA', 'RSA'],
   '1.2.840.113549.1.1.5': ['SHA1withRSA', 'RSA'],
@@ -243,7 +257,7 @@ export async function inspectCsr(text: string, userId = '1234567812345678') {
   const publicInfo = request.subjectPublicKeyInfo
   const params = publicInfo.algorithm.algorithmParams
   const signatureAlgorithm = request.signatureAlgorithm.algorithmId
-  const signature = csrSignatureAlgorithms[signatureAlgorithm]
+  const signature = signatureAlgorithms[signatureAlgorithm]
   let kind: Algorithm | undefined
   let signatureValid = false
   let signatureError = ''

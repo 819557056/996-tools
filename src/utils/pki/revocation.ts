@@ -2,7 +2,7 @@ import * as a from 'asn1js'
 import * as p from 'pkijs'
 import { sm2 } from 'sm-crypto'
 import { bytesToHex, decodeMaterial } from '../crypto/material-format'
-import { O, buf, certificate, der, keyMatches, loadIdentity, name, schema, smPublic, verifyCertificate, type Identity } from './core'
+import { O, algorithm, buf, certificate, der, inspectSubject, keyMatches, loadIdentity, name, readDsaSignature, schema, signatureAlgorithms, smPublic, verifyCertificate, type Identity } from './core'
 
 const NONCE = '1.3.6.1.5.5.7.48.1.2', BASIC = '1.3.6.1.5.5.7.48.1.1', OCSP_SIGNING = '1.3.6.1.5.5.7.3.9'
 const HASHES: Record<string, string> = { '1.3.14.3.2.26': 'SHA-1', '2.16.840.1.101.3.4.2.1': 'SHA-256' }
@@ -15,7 +15,11 @@ export interface RevocationInput {
   status: Status; thisUpdate: string; nextUpdate: string; revocationTime: string; reason: number; userId: string; certificateUserId?: string
 }
 export interface RevocationArtifact { label: string; kind: 'ocsp-request' | 'ocsp-response'; hex: string; filename: string }
-export interface RevocationResult { valid?: boolean; details: Record<string, unknown>; artifacts: RevocationArtifact[] }
+export interface RevocationResult {
+  valid?: boolean; details: Record<string, unknown>; artifacts: RevocationArtifact[]
+  crlInspection?: CrlInspection
+  crlEntries?: { serial: string; revokedAt: string }[]
+}
 const fail = (message: string): never => { throw new Error(message) }
 const equal = (left: Uint8Array, right: Uint8Array) => bytesToHex(left) === bytesToHex(right)
 const serial = (value: a.Integer) => bytesToHex(value.valueBlock.valueHexView).replace(/^(00)+(?=..)/, '')
@@ -44,10 +48,10 @@ function requireUsage(cert: p.Certificate, bit: number, label: string) {
   const bits = schema(extension.extnValue.valueBlock.valueHexView)
   if (!(bits instanceof a.BitString) || !(bits.valueBlock.valueHexView[0] & bit)) fail(`证书 KeyUsage 不允许 ${label} / Certificate KeyUsage does not permit ${label}`)
 }
-function requireCa(cert: p.Certificate) {
+function requireCa(cert: p.Certificate, usage: 'keyCertSign' | 'cRLSign' = 'keyCertSign') {
   const extension = cert.extensions?.find(item => item.extnID === '2.5.29.19')
   if (!extension || !new p.BasicConstraints({ schema: schema(extension.extnValue.valueBlock.valueHexView) }).cA) fail('签发者必须是 CA 证书 / Issuer must be a CA certificate')
-  requireUsage(cert, 0x04, 'keyCertSign')
+  requireUsage(cert, usage === 'cRLSign' ? 0x02 : 0x04, usage)
 }
 function validAt(cert: p.Certificate, at: Date) {
   if (at < cert.notBefore.value || at > cert.notAfter.value) fail('签发者或响应者证书不在有效期内 / Issuer or responder certificate is outside validity')
@@ -199,13 +203,65 @@ export async function verifyOcspResponse(responseText: string, requestText: stri
     freshness: responses.every(item => item.nextUpdate) ? '已检查 nextUpdate / nextUpdate checked' : '无 nextUpdate 的响应无法确定新鲜度上限 / No freshness upper bound for responses without nextUpdate', scope: SCOPE,
     warning: '状态来自响应签发者；本工具生成的是用户指定状态的离线测试响应 / Status is asserted by the signer; this tool generates offline test responses with user-selected status' }
 }
-export async function inspectCrl(text: string, issuer: p.Certificate, target?: p.Certificate, userId = '1234567812345678', at = new Date(), certificateUserId = userId) {
-  const crl = new p.CertificateRevocationList({ schema: schema(decodeMaterial(text)) })
+function parseCrl(text: string) {
+  const node = schema(decodeMaterial(text))
+  if (!(node instanceof a.Sequence) || node.valueBlock.value.length !== 3) throw new Error('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  return new p.CertificateRevocationList({ schema: node })
+}
+type Dn = ReturnType<typeof inspectSubject>
+function comparableDn(dn: Dn) {
+  // RDNs are ordered; attributes within one RDN form an unordered SET.
+  return JSON.stringify(dn.map(rdn => rdn.map(attr => JSON.stringify([attr.field, p.stringPrep(attr.value)])).sort()))
+}
+function dsaComponents(signature: Uint8Array, sm2Signature: boolean) {
+  const [r, s] = readDsaSignature(signature).map(hex => {
+    if (!sm2Signature) return hex
+    const padded = hex.padStart(64, '0')
+    if (padded.length > 64 || padded >= 'fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123') throw new Error('SM2 签名分量越界 / SM2 signature component out of range')
+    return padded
+  })
+  return { r, s }
+}
+function checkCrlAlgorithmParams(id: p.AlgorithmIdentifier) {
+  if (id.algorithmId === '1.2.840.113549.1.1.10') {
+    const params = new p.RSASSAPSSParams({ schema: id.algorithmParams })
+    const mgfHash = new p.AlgorithmIdentifier({ schema: params.maskGenAlgorithm.algorithmParams })
+    if (!id.algorithmParams || params.maskGenAlgorithm.algorithmId !== '1.2.840.113549.1.1.8' || mgfHash.algorithmId !== params.hashAlgorithm.algorithmId || params.trailerField !== 1 || !Number.isSafeInteger(params.saltLength) || params.saltLength < 0) throw new Error('不支持该 RSA-PSS 参数组合 / Unsupported RSA-PSS parameters')
+  } else if (id.algorithmParams && !(id.algorithmParams instanceof a.Null)) {
+    throw new Error('不支持该签名算法参数 / Unsupported signature algorithm parameters')
+  }
+}
+async function crlSignatureReport(crl: p.CertificateRevocationList, issuer: p.Certificate | undefined, userId: string) {
+  const dn = inspectSubject(crl.issuer), caDn = issuer && inspectSubject(issuer.subject)
+  const issuerMatches = caDn && comparableDn(dn) === comparableDn(caDn)
+  const oid = crl.signatureAlgorithm.algorithmId, signature = signatureAlgorithms[oid]
+  let parts: { r: string; s: string } | undefined, signatureValid: boolean | undefined, signatureError = ''
+  try {
+    const value = crl.signatureValue
+    if (value.valueBlock.unusedBits !== 0 || value.idBlock.isConstructed) throw new Error('无效的签名 BIT STRING / Invalid signature BIT STRING')
+    if (signature && signature[1] !== 'RSA') parts = dsaComponents(value.valueBlock.valueHexView, signature[1] === 'SM2')
+    if (!equal(der(crl.signature), der(crl.signatureAlgorithm))) throw new Error('CRL 内外签名算法不一致 / Inner and outer CRL signature algorithms differ')
+    if (!signature) throw new Error('不支持的签名算法 / Unsupported signature algorithm')
+    checkCrlAlgorithmParams(crl.signatureAlgorithm)
+    if (issuer) {
+      if (algorithm(issuer.subjectPublicKeyInfo) !== signature[1]) throw new Error('证书公钥与签名算法不匹配 / Certificate key and signature algorithms do not match')
+      signatureValid = await verifySignature(crl.tbsView, value, crl.signatureAlgorithm, issuer, userId)
+      if (!signatureValid) signatureError = '证书公钥未能验证 CRL 签名 / The certificate public key could not verify the CRL signature'
+    }
+  } catch (reason) {
+    signatureValid = issuer ? false : undefined
+    signatureError = reason instanceof Error ? reason.message : String(reason)
+  }
+  return { version: crl.version, oid, signatureName: signature?.[0], signatureValid, signatureError, parts, dn, caDn, issuerMatches }
+}
+export type CrlInspection = Awaited<ReturnType<typeof crlSignatureReport>> | { formatError: string }
+
+async function crlUseChecks(crl: p.CertificateRevocationList, issuer: p.Certificate, target: p.Certificate | undefined, at: Date, certificateUserId: string) {
   if (![0, 1].includes(crl.version)) fail('不支持的 CRL 版本 / Unsupported CRL version')
   const items = crl.crlExtensions?.extensions ?? []
-  extensions(items, ['2.5.29.20', '2.5.29.35'])
   if (items.some(item => ['2.5.29.27', '2.5.29.28'].includes(item.extnID))) fail('当前仅支持完整直接 CRL，不支持增量、间接或限定范围 CRL / Only complete direct CRLs are supported')
-  requireCa(issuer); requireUsage(issuer, 0x02, 'cRLSign'); validAt(issuer, at)
+  extensions(items, ['2.5.29.20', '2.5.29.35'])
+  requireCa(issuer, 'cRLSign'); validAt(issuer, at)
   if (target) await targetIssuer(target, issuer, certificateUserId)
   const entries = crl.revokedCertificates ?? []
   if (new Set(entries.map(item => serial(item.userCertificate))).size !== entries.length) fail('CRL 含重复序号 / Duplicate CRL serial numbers')
@@ -213,20 +269,60 @@ export async function inspectCrl(text: string, issuer: p.Certificate, target?: p
     extensions(entry.crlEntryExtensions?.extensions, ['2.5.29.21', '2.5.29.24'])
     if (entry.crlEntryExtensions?.extensions.some(item => item.extnID === '2.5.29.29')) fail('不支持间接 CRL 条目 / Indirect CRL entries are unsupported')
   }
-  const signatureValid = crl.issuer.isEqual(issuer.subject) && equal(der(crl.signature), der(crl.signatureAlgorithm)) && await verifySignature(crl.tbsView, crl.signatureValue, crl.signatureAlgorithm, issuer, userId)
-  const timeValid = crl.thisUpdate.value <= at && (!crl.nextUpdate || crl.nextUpdate.value > crl.thisUpdate.value && crl.nextUpdate.value >= at)
   const found = target ? entries.find(item => serial(item.userCertificate) === serial(target.serialNumber)) : undefined
   const reason = found?.crlEntryExtensions?.extensions.find(item => item.extnID === '2.5.29.21')
   const reasonValue = reason ? schema(reason.extnValue.valueBlock.valueHexView) : undefined
   if (reasonValue && !(reasonValue instanceof a.Enumerated)) fail('无效的 CRL 吊销原因 / Invalid CRL reason')
-  return { valid: signatureValid && timeValid, signatureValid, timeValid, issuer: name(crl.issuer), thisUpdate: crl.thisUpdate.value.toISOString(), nextUpdate: crl.nextUpdate?.value.toISOString(), revokedCount: entries.length,
-    targetSerial: target ? serial(target.serialNumber) : undefined, listed: target ? !!found : undefined, revocationTime: found?.revocationDate.value.toISOString(), reason: reasonValue instanceof a.Enumerated ? reasonValue.valueBlock.valueDec : undefined,
+  return { targetSerial: target ? serial(target.serialNumber) : undefined, listed: target ? !!found : undefined, revocationTime: found?.revocationDate.value.toISOString(), reason: reasonValue instanceof a.Enumerated ? reasonValue.valueBlock.valueDec : undefined,
     scope: SCOPE, warning: '未列入所导入 CRL 不代表实时未吊销；本工具不获取更新 / Absence from this imported CRL does not establish current good status; updates are not fetched' }
 }
+function crlMetadata(crl: p.CertificateRevocationList, at: Date) {
+  const timeValid = crl.thisUpdate.value <= at && (!crl.nextUpdate || crl.nextUpdate.value > crl.thisUpdate.value && crl.nextUpdate.value >= at)
+  return { timeValid, issuer: name(crl.issuer), thisUpdate: crl.thisUpdate.value.toISOString(), nextUpdate: crl.nextUpdate?.value.toISOString(), revokedCount: crl.revokedCertificates?.length ?? 0 }
+}
+export async function inspectCrl(text: string, issuer: p.Certificate, target?: p.Certificate, userId = '1234567812345678', at = new Date(), certificateUserId = userId) {
+  const crl = parseCrl(text), metadata = crlMetadata(crl, at)
+  const checks = await crlUseChecks(crl, issuer, target, at, certificateUserId)
+  const report = await crlSignatureReport(crl, issuer, userId)
+  const signatureValid = !!(report.issuerMatches && report.signatureValid)
+  return { ...metadata, ...checks, signatureValid, valid: signatureValid && metadata.timeValid }
+}
+
+async function runCrlInspection(input: RevocationInput): Promise<RevocationResult> {
+  let crl: p.CertificateRevocationList
+  try { crl = parseCrl(input.crl) }
+  catch (reason) {
+    return { artifacts: [], details: {}, valid: false, crlInspection: { formatError: (reason as Error).message } }
+  }
+  const at = new Date(), metadata = crlMetadata(crl, at)
+  const result: RevocationResult = { artifacts: [], details: { ...metadata } }
+  result.crlEntries = crl.revokedCertificates?.map(entry => ({ serial: serial(entry.userCertificate), revokedAt: entry.revocationDate.value.toISOString() }))
+  let issuer: p.Certificate | undefined
+  try {
+    if (input.issuer.trim()) issuer = certificate(input.issuer)
+  } catch (reason) {
+    result.details.certificateError = (reason as Error).message
+    result.valid = false
+  }
+  const inspection = await crlSignatureReport(crl, issuer, input.userId)
+  result.crlInspection = inspection
+  if (issuer) {
+    result.valid = !!(inspection.signatureValid && inspection.issuerMatches && metadata.timeValid)
+    try {
+      const target = input.target.trim() ? certificate(input.target) : undefined
+      Object.assign(result.details, await crlUseChecks(crl, issuer, target, at, input.certificateUserId ?? input.userId))
+    } catch (reason) {
+      result.valid = false
+      result.details.policyError = (reason as Error).message
+    }
+  }
+  return result
+}
 export async function runRevocation(input: RevocationInput): Promise<RevocationResult> {
-  if (!globalThis.crypto?.subtle) fail('需要 HTTPS 或 localhost / HTTPS or localhost required')
+  if (!globalThis.crypto?.subtle && !(input.mode === 'crl-inspect' && !input.issuer.trim())) fail('需要 HTTPS 或 localhost / HTTPS or localhost required')
   if ([input.userId, input.certificateUserId ?? input.userId].some(id => new TextEncoder().encode(id).length > 8191)) fail('SM2 userId 超过 8191 字节 / SM2 userId exceeds 8191 bytes')
   if (input.mode === 'request-inspect') return { details: inspectOcspRequest(input.request), artifacts: [] }
+  if (input.mode === 'crl-inspect') return runCrlInspection(input)
   const issuer = certificate(input.issuer)
   if (input.mode === 'request-create') {
     const bytes = await createOcspRequest(certificate(input.target), issuer, { ...input, userId: input.certificateUserId ?? input.userId })
@@ -240,10 +336,6 @@ export async function runRevocation(input: RevocationInput): Promise<RevocationR
   }
   if (input.mode === 'response-verify') {
     const details = await verifyOcspResponse(input.response, input.request, issuer, { responder: input.responder.trim() ? certificate(input.responder) : undefined, target: input.target.trim() ? certificate(input.target) : undefined, userId: input.userId, certificateUserId: input.certificateUserId })
-    return { valid: details.valid, details, artifacts: [] }
-  }
-  if (input.mode === 'crl-inspect') {
-    const details = await inspectCrl(input.crl, issuer, input.target.trim() ? certificate(input.target) : undefined, input.userId, new Date(), input.certificateUserId ?? input.userId)
     return { valid: details.valid, details, artifacts: [] }
   }
   return fail('不支持的操作 / Unsupported operation')
