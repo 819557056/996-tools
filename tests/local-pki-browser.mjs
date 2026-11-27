@@ -63,9 +63,24 @@ try {
   assert.ok(keyHex.length > 64)
   await goto('csr-parse'); await main.getByRole('textbox', { name: 'CSR', exact: true }).fill(pem(csrHex, 'CERTIFICATE REQUEST'))
   await run('解析并验签'); assert.match(await main.getByRole('status').innerText(), /验证通过/)
+  const inspection = main.getByRole('table', { name: 'CA申请文件检测' })
+  assert.equal(await inspection.getByRole('row').count(), 7)
+  assert.match(await inspection.getByRole('row', { name: /签名算法及OID/ }).innerText(), /SM3WithSM2[\s\S]*1\.2\.156\.10197\.1\.501/)
+  assert.match(await inspection.getByRole('row', { name: /DN项编码/ }).innerText(), /CN=UTF8String, C=PrintableString/)
+  assert.match(await inspection.getByRole('row', { name: /公钥信息附加参数OID/ }).innerText(), /1\.2\.156\.10197\.1\.301[\s\S]*3059[0-9a-f]{178}/)
   assert.equal(await main.getByText('申请主体', { exact: true }).count(), 1)
   assert.equal(await main.getByText('DNS: browser.example.test', { exact: true }).count(), 1)
   assert.equal(await main.getByText('IP: 127.0.0.1', { exact: true }).count(), 1)
+  const damaged = Buffer.from(csrHex, 'hex')
+  damaged[damaged.length - 1] ^= 1
+  await main.getByRole('textbox', { name: 'CSR', exact: true }).fill(pem(damaged.toString('hex'), 'CERTIFICATE REQUEST'))
+  await run('解析并验签')
+  assert.match(await inspection.getByRole('row', { name: /签名值验证/ }).innerText(), /未通过/)
+  assert.match(await inspection.getByRole('row', { name: /CA请求格式检测/ }).innerText(), /通过/)
+  await main.getByRole('textbox', { name: 'CSR', exact: true }).fill('3000')
+  await run('解析并验签')
+  assert.equal(await inspection.getByRole('row').count(), 2)
+  assert.match(await inspection.getByRole('row', { name: /CA请求格式检测/ }).innerText(), /未通过/)
   await goto('self-signed-certificate')
   const sec1 = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'sec1', format: 'der' })
   await main.getByLabel('导入 私钥', { exact: true }).setInputFiles({ name: 'private-sec1.der', mimeType: 'application/octet-stream', buffer: sec1 })
@@ -139,6 +154,13 @@ try {
   for (const path of paths) {
     await goto(path)
     assert.equal(await main.getByText('Processed in your browser; materials are not uploaded', { exact: true }).count(), 1)
+    if (path === 'csr-parse') {
+      await main.getByRole('textbox', { name: 'CSR', exact: true }).fill(csrHex)
+      await run('Inspect and verify')
+      const table = main.getByRole('table', { name: 'CA request inspection' })
+      assert.match(await table.getByRole('row', { name: /Signature verification/ }).innerText(), /Passed/)
+      assert.ok(await table.evaluate(element => element.getBoundingClientRect().right <= window.innerWidth))
+    }
     assert.ok(await main.evaluate(element => element.scrollWidth <= window.innerWidth + 1), path + ' has horizontal overflow')
   }
   await page.setViewportSize({ width: 1440, height: 1000 })

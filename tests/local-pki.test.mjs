@@ -33,6 +33,16 @@ for (const [algorithm, { identity, certificate }] of identities) {
     const csr = await api.createCsr(identity, { commonName: '申请人', organization: '测试机构', country: 'CN', sans: 'dns:example.test\nip:192.0.2.1' })
     const report = await api.inspectCsr(api.pem(csr, 'CERTIFICATE REQUEST'))
     assert.equal(report.signatureValid, true); assert.equal(report.algorithm, algorithm); assert.ok(report.extensions.length)
+    assert.equal(report.format, 'PKCS#10')
+    assert.deepEqual(report.dn, [
+      [{ field: 'CN', value: '申请人', encoding: 'UTF8String' }],
+      [{ field: 'O', value: '测试机构', encoding: 'UTF8String' }],
+      [{ field: 'C', value: 'CN', encoding: 'PrintableString' }],
+    ])
+    assert.equal(report.publicKeyHex, Buffer.from(api.der(identity.publicInfo)).toString('hex'))
+    assert.equal(report.publicKeyOid, identity.publicInfo.algorithm.algorithmId)
+    assert.equal(report.parameterOid, { SM2: api.O.sm2, ECDSA: '1.2.840.10045.3.1.7' }[algorithm])
+    assert.equal(report.signatureName, { SM2: 'SM3WithSM2', ECDSA: 'SHA256withECDSA', RSA: 'SHA256withRSA' }[algorithm])
     const request = new p.CertificationRequest({ schema: api.schema(csr) })
     assert.equal(await api.verifyCertificate(certificate, certificate), true)
     assert.equal(await api.keyMatches(await api.loadIdentity(api.pem(identity.privateDer, 'PRIVATE KEY')), certificate), true)
@@ -85,6 +95,44 @@ for (const [algorithm, { identity, certificate }] of identities) {
     await assert.rejects(() => pfx.parseInternalValues({ password: api.buf(new TextEncoder().encode('wrong')), checkIntegrity: true }))
   })
 }
+
+test('CSR inspection keeps the SPKI and extensions when an SM2 signature contains trailing data', async () => {
+  const { identity } = identities.get('SM2')
+  const bytes = await api.createCsr(identity, { commonName: 'CA', sans: 'dns:ca.example.test' })
+  const request = new p.CertificationRequest({ schema: api.schema(bytes) })
+  request.signatureValue = new a.BitString({ valueHex: Uint8Array.of(...request.signatureValue.valueBlock.valueHexView, 0).buffer })
+  const report = await api.inspectCsr(api.pem(api.der(request), 'CERTIFICATE REQUEST'))
+  assert.equal(report.signatureValid, false)
+  assert.match(report.signatureError, /DER/)
+  assert.equal(report.publicKeyHex, Buffer.from(api.der(identity.publicInfo)).toString('hex'))
+  assert.ok(report.extensions.length)
+})
+
+test('CSR inspection retains multi-valued RDNs and displays unknown signature OIDs', async () => {
+  const { identity } = identities.get('RSA')
+  const attribute = (type, value) => new p.AttributeTypeAndValue({ type, value }).toSchema()
+  const dn = new a.Sequence({ value: [
+    new a.Set({ value: [attribute('2.5.4.6', new a.PrintableString({ value: 'CN' }))] }),
+    new a.Set({ value: [
+      attribute('2.5.4.11', new a.Utf8String({ value: 'A' })),
+      attribute('1.2.3.4', new a.IA5String({ value: 'B' })),
+    ] }),
+  ] })
+  const request = new p.CertificationRequest({
+    version: 0, subject: new p.RelativeDistinguishedNames({ schema: api.schema(new Uint8Array(dn.toBER(false))) }),
+    subjectPublicKeyInfo: identity.publicInfo, attributes: [],
+  })
+  await request.sign(identity.key, 'SHA-256')
+  request.signatureAlgorithm = new p.AlgorithmIdentifier({ algorithmId: '1.2.3.45' })
+  const report = await api.inspectCsr(api.pem(api.der(request), 'CERTIFICATE REQUEST'))
+  assert.deepEqual(report.dn, [
+    [{ field: 'C', value: 'CN', encoding: 'PrintableString' }],
+    [{ field: 'OU', value: 'A', encoding: 'UTF8String' }, { field: '1.2.3.4', value: 'B', encoding: 'IA5String' }],
+  ])
+  assert.equal(report.signatureAlgorithm, '1.2.3.45')
+  assert.equal(report.signatureValid, false)
+  assert.match(report.signatureError, /Unsupported signature algorithm/)
+})
 
 for (const algorithm of ['RSA', 'SM2']) test(`${algorithm}: certificate encryption and CMS binary/empty/chunked envelopes`, async () => {
   const { identity, certificate } = identities.get(algorithm)

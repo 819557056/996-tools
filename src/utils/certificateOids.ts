@@ -1,5 +1,17 @@
 export type IndustryType = 'standard' | 'tax' | 'customs';
 
+export const DN_OID_SHORT_NAMES: Record<string, string> = {
+    '2.5.4.3': 'CN',
+    '2.5.4.6': 'C',
+    '2.5.4.7': 'L',
+    '2.5.4.8': 'ST',
+    '2.5.4.10': 'O',
+    '2.5.4.11': 'OU',
+    '2.5.4.9': 'STREET',
+    '2.5.4.5': 'SERIALNUMBER',
+    '1.2.840.113549.1.9.1': 'E',
+};
+
 export const INDUSTRY_OPTIONS: { label: string; value: IndustryType }[] = [
     { label: '标准 (Standard)', value: 'standard' },
     { label: '税务 (Tax)', value: 'tax' },

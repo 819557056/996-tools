@@ -80,7 +80,7 @@ async function chooseEncoded(event: Event) {
       <p class="text-sm text-muted-foreground">{{ tr(tool.description, tool.enDescription) }}</p>
       <p class="inline-flex items-center gap-2 text-sm text-primary"><ShieldCheck class="w-4 h-4 shrink-0" />{{ tr('浏览器本地处理，材料不上传服务器', 'Processed in your browser; materials are not uploaded') }}</p>
     </header>
-    <div class="grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-6 items-start">
+    <div class="grid gap-6 items-start" :class="mode === 'csr-parse' ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'">
       <form class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" @submit.prevent="execute">
         <fieldset :key="inputEpoch" :disabled="busy" class="space-y-5 min-w-0">
           <label v-if="cipherMode || mode === 'certificate-verify'" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span>
@@ -141,7 +141,7 @@ async function chooseEncoded(event: Event) {
       </form>
       <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" aria-live="polite">
         <h2 class="text-lg font-semibold">{{ tr('处理结果', 'Result') }}</h2>
-        <p v-if="!result" class="text-sm text-muted-foreground">{{ tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
+        <p v-if="!result" class="text-sm text-muted-foreground">{{ mode === 'csr-parse' ? tr('导入或粘贴 CSR 后，点击「解析并验签」查看检测结果。', 'Import or paste a CSR, then select Inspect and verify to view the checks.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
         <template v-else>
           <p v-if="result.status !== undefined" role="status" class="font-medium" :class="result.status ? 'text-green-700 dark:text-green-400' : 'text-destructive'">{{ result.status ? tr('验证通过（仅限下列检查范围）', 'Verification passed (within the scope below)') : tr('验证未通过', 'Verification failed') }}</p>
           <p v-if="mode === 'self-signed-certificate'" class="text-sm text-muted-foreground">{{ tr('自签证书不会自动获得操作系统或浏览器信任。', 'Self-signed certificates are not automatically trusted by operating systems or browsers.') }}</p>

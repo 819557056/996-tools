@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PkiMode } from '@/lib/local-pki-tools'
+import type { CsrInspection } from '@/utils/pki/core'
+import CsrInspectionTable from './CsrInspectionTable.vue'
 
 const props = defineProps<{ details: unknown; mode: PkiMode }>()
 const { locale } = useI18n()
@@ -20,15 +22,9 @@ function date(value: unknown) {
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC')
 }
-const algorithms: Record<string, string> = {
-  '1.2.156.10197.1.501': 'SM2 / SM3', '1.2.840.113549.1.1.11': 'RSA PKCS#1 v1.5 / SHA-256',
-  '1.2.840.113549.1.1.5': 'RSA PKCS#1 v1.5 / SHA-1', '1.2.840.113549.1.1.10': 'RSA-PSS',
-  '1.2.840.10045.4.3.2': 'ECDSA / SHA-256', '1.2.840.10045.4.3.3': 'ECDSA / SHA-384', '1.2.840.10045.4.3.4': 'ECDSA / SHA-512',
-}
 const fields = computed(() => {
   const entries: [string, string, string][] = [
     ['subject', '主体', 'Subject'], ['issuer', '签发者', 'Issuer'], ['algorithm', '公钥算法', 'Public key algorithm'],
-    ['signatureAlgorithm', '签名算法', 'Signature algorithm'], ['signatureValid', '签名验证', 'Signature verification'],
     ['validFrom', '生效时间', 'Valid from'], ['validTo', '到期时间', 'Valid until'], ['withinValidity', '当前有效期', 'Current validity'],
     ['trust', '信任链检查', 'Trust chain check'], ['revocation', '吊销检查', 'Revocation check'], ['hostname', '主机名检查', 'Hostname check'],
     ['scope', '检查范围', 'Verification scope'],
@@ -37,11 +33,9 @@ const fields = computed(() => {
     const value = report.value[key]
     let text = String(value)
     if (key === 'validFrom' || key === 'validTo') text = date(value)
-    else if (key === 'signatureValid') text = value ? tr('通过', 'Passed') : tr('未通过', 'Failed')
     else if (key === 'withinValidity') text = value ? tr('在有效期内', 'Within validity') : tr('已过期或尚未生效', 'Expired or not yet valid')
-    else if (key === 'signatureAlgorithm') text = algorithms[text] ? `${algorithms[text]} (${text})` : text
     else if (['trust', 'revocation', 'hostname', 'scope'].includes(key)) text = translated(value)
-    return { key, label: key === 'subject' && props.mode === 'csr-parse' ? tr('申请主体', 'Request subject') : tr(zh, en), text, failed: (key === 'signatureValid' || key === 'withinValidity') && value === false }
+    return { key, label: tr(zh, en), text, failed: key === 'withinValidity' && value === false }
   })
 })
 const path = computed(() => list(report.value.path).map(record))
@@ -99,7 +93,8 @@ const extensions = computed(() => list(report.value.extensions).flatMap(value =>
 
 <template>
   <div class="space-y-5 text-sm min-w-0" data-pki-details>
-    <dl v-if="fields.length" class="divide-y divide-border">
+    <CsrInspectionTable v-if="mode === 'csr-parse'" :report="details as CsrInspection" />
+    <dl v-else-if="fields.length" class="divide-y divide-border">
       <div v-for="field in fields" :key="field.key" class="grid sm:grid-cols-[8rem_minmax(0,1fr)] gap-1 sm:gap-3 py-2">
         <dt class="text-muted-foreground">{{ field.label }}</dt>
         <dd class="min-w-0 break-words" :class="{ 'text-destructive': field.failed }">{{ field.text }}</dd>

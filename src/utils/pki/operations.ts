@@ -1,5 +1,5 @@
 import { bytesToHex, decodeMaterial, type MaterialKind, type InputEncoding } from '../crypto/material-format'
-import { algorithm, certificate, certificates, createCertificate, createCsr, decryptWithKey, der, encryptWithCertificate, generateIdentity, inspectCsr, loadIdentity, name, verifyCertificate, verifyData, type Algorithm, type SubjectOptions } from './core'
+import { algorithm, certificate, certificates, createCertificate, createCsr, CsrFormatError, decryptWithKey, der, encryptWithCertificate, generateIdentity, inspectCsr, loadIdentity, name, verifyCertificate, verifyData, type Algorithm, type SubjectOptions } from './core'
 import { validateChain } from './chain'
 import { createEnvelope, createPkcs12, openEnvelope } from './containers'
 import type { PkiMode } from '../../lib/local-pki-tools'
@@ -38,7 +38,16 @@ export async function runPki(input: PkiInput): Promise<PkiResult> {
       break
     }
     case 'csr-parse': {
-      const info = await inspectCsr(input.csr, userId); result.status = info.signatureValid; result.details = info; break
+      try {
+        const info = await inspectCsr(input.csr, userId)
+        result.status = info.signatureValid
+        result.details = info
+      } catch (error) {
+        if (!(error instanceof CsrFormatError)) throw error
+        result.status = false
+        result.details = { formatError: error.message }
+      }
+      break
     }
     case 'pkcs12-create':
       add('PKCS#12', 'binary', await createPkcs12(await id(), certificates(input.cert), input.password, input.alias, userId), 'identity.p12'); break

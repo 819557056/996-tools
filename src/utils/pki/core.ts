@@ -2,7 +2,8 @@ import * as a from 'asn1js'
 import * as p from 'pkijs'
 import { sm2 } from 'sm-crypto'
 import { bytesToHex, decodeMaterial, encodeSm2KeyDer, formatMaterial } from '../crypto/material-format'
-import { convertRawCipherToAsn1, convertAsn1ToRawCipher } from '../crypto/asn1/sm2'
+import { convertRawCipherToAsn1, convertAsn1ToRawCipher, decodeSm2SignatureDer, encodeSm2SignatureDer } from '../crypto/asn1/sm2'
+import { DN_OID_SHORT_NAMES } from '../certificateOids'
 import { MAX_CONTENT_BYTES, MAX_ENCODED_BYTES } from './limits'
 
 export const O = { rsa: '1.2.840.113549.1.1.1', ec: '1.2.840.10045.2.1', sm2: '1.2.156.10197.1.301', smSign: '1.2.156.10197.1.501', rsaSign: '1.2.840.113549.1.1.11', ecSign: '1.2.840.10045.4.3.2' }
@@ -200,15 +201,82 @@ export async function createCsr(identity: Identity, options: SubjectOptions, use
   return der(request)
 }
 export function name(dn: p.RelativeDistinguishedNames) { return dn.typesAndValues.map(item => `${({ '2.5.4.3': 'CN', '2.5.4.10': 'O', '2.5.4.6': 'C' } as Record<string, string>)[item.type] ?? item.type}=${item.value.valueBlock.value}`).join(', ') }
-export async function inspectCsr(text: string, userId = '1234567812345678') {
-  const request = new p.CertificationRequest({ schema: schema(decodeMaterial(text)) })
-  if (request.version !== 0) throw new Error('不支持的 CSR 版本 / Unsupported CSR version')
-  const kind = algorithm(request.subjectPublicKeyInfo)
-  const valid = request.signatureAlgorithm.algorithmId === O.smSign
-    ? sm2.doVerifySignature(Array.from(request.tbsView), bytesToHex(request.signatureValue.valueBlock.valueHexView), smPublic(request.subjectPublicKeyInfo), { hash: true, der: true, userId })
-    : await request.verify()
-  return { subject: name(request.subject), algorithm: kind, signatureAlgorithm: request.signatureAlgorithm.algorithmId, signatureValid: valid, extensions: request.attributes?.filter(attr => attr.type === '1.2.840.113549.1.9.14').flatMap(attr => attr.values.map(value => new p.Extensions({ schema: value }).toJSON())) ?? [] }
+
+function inspectSubject(dn: p.RelativeDistinguishedNames) {
+  // typesAndValues flattens multi-valued RDNs. The original SETs preserve their grouping.
+  return dn.toSchema().valueBlock.value.map(set => {
+    if (!(set instanceof a.Set)) throw new Error('无效的 DN 项 / Invalid RDN')
+    return set.valueBlock.value.map(item => {
+      const { type, value } = new p.AttributeTypeAndValue({ schema: item })
+      return {
+        field: DN_OID_SHORT_NAMES[type] ?? type,
+        value: typeof value.valueBlock.value === 'string' ? value.valueBlock.value : '#' + bytesToHex(value.valueBeforeDecodeView),
+        encoding: value.toJSON().blockName,
+      }
+    })
+  })
 }
+
+const csrSignatureAlgorithms: Record<string, [name: string, key: Algorithm]> = {
+  [O.smSign]: ['SM3WithSM2', 'SM2'],
+  [O.rsaSign]: ['SHA256withRSA', 'RSA'],
+  '1.2.840.113549.1.1.5': ['SHA1withRSA', 'RSA'],
+  '1.2.840.113549.1.1.12': ['SHA384withRSA', 'RSA'],
+  '1.2.840.113549.1.1.13': ['SHA512withRSA', 'RSA'],
+  '1.2.840.113549.1.1.10': ['RSA-PSS', 'RSA'],
+  [O.ecSign]: ['SHA256withECDSA', 'ECDSA'],
+  '1.2.840.10045.4.1': ['SHA1withECDSA', 'ECDSA'],
+  '1.2.840.10045.4.3.3': ['SHA384withECDSA', 'ECDSA'],
+  '1.2.840.10045.4.3.4': ['SHA512withECDSA', 'ECDSA'],
+}
+
+export class CsrFormatError extends Error {}
+
+export async function inspectCsr(text: string, userId = '1234567812345678') {
+  let request: p.CertificationRequest
+  try {
+    request = new p.CertificationRequest({ schema: schema(decodeMaterial(text)) })
+  } catch (reason) {
+    throw new CsrFormatError(reason instanceof Error ? reason.message : String(reason))
+  }
+  if (request.version !== 0) throw new CsrFormatError('不支持的 CSR 版本 / Unsupported CSR version')
+  const publicInfo = request.subjectPublicKeyInfo
+  const params = publicInfo.algorithm.algorithmParams
+  const signatureAlgorithm = request.signatureAlgorithm.algorithmId
+  const signature = csrSignatureAlgorithms[signatureAlgorithm]
+  let kind: Algorithm | undefined
+  let signatureValid = false
+  let signatureError = ''
+  try {
+    kind = algorithm(publicInfo)
+    if (!signature) throw new Error('不支持的签名算法 / Unsupported signature algorithm')
+    if (signature[1] !== kind) throw new Error('签名算法与公钥算法不匹配 / Signature and public key algorithms do not match')
+    if (request.signatureValue.valueBlock.unusedBits !== 0) throw new Error('签名值不是完整字节 / Signature is not byte-aligned')
+    if (kind === 'SM2') {
+      const bytes = request.signatureValue.valueBlock.valueHexView
+      const signatureHex = bytesToHex(bytes)
+      if (bytesToHex(encodeSm2SignatureDer(decodeSm2SignatureDer(bytes))) !== signatureHex) {
+        throw new Error('SM2 签名值的 DER 编码无效 / Invalid DER encoding of the SM2 signature')
+      }
+      signatureValid = sm2.doVerifySignature(Array.from(request.tbsView), signatureHex, smPublic(publicInfo), { hash: true, der: true, userId })
+    } else {
+      signatureValid = await request.verify()
+    }
+  } catch (reason) {
+    signatureError = reason instanceof Error ? reason.message : String(reason)
+  }
+  return {
+    format: 'PKCS#10', subject: name(request.subject), dn: inspectSubject(request.subject),
+    algorithm: kind, publicKeyOid: publicInfo.algorithm.algorithmId,
+    parameterOid: params instanceof a.ObjectIdentifier ? params.valueBlock.toString() : undefined,
+    parameterType: params?.toJSON().blockName as string | undefined,
+    publicKeyHex: bytesToHex(der(publicInfo)),
+    signatureAlgorithm, signatureName: signature?.[0], signatureValid, signatureError,
+    extensions: request.attributes?.filter(attr => attr.type === '1.2.840.113549.1.9.14').flatMap(attr => attr.values.map(value => new p.Extensions({ schema: value }).toJSON())) ?? [],
+  }
+}
+
+export type CsrInspection = Awaited<ReturnType<typeof inspectCsr>> | { formatError: string }
 export async function createCertificate(identity: Identity, options: SubjectOptions, issuer?: { certificate: p.Certificate; identity: Identity }, userId?: string) {
   const days = options.days ?? 365
   if (!Number.isInteger(days) || days < 1 || days > 36500) throw new Error('有效期须为 1–36500 天 / Invalid validity')

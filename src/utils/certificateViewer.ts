@@ -1,5 +1,5 @@
 import * as forge from 'node-forge';
-import { STANDARD_OID_NAMES, INDUSTRY_OID_MAPS, type IndustryType } from './certificateOids';
+import { DN_OID_SHORT_NAMES, STANDARD_OID_NAMES, INDUSTRY_OID_MAPS, type IndustryType } from './certificateOids';
 
 export interface CertificateInfo {
   version: string;
@@ -252,19 +252,6 @@ function extractCertificateInfoFromAsn1(asn1: forge.asn1.Asn1, der: string, indu
     throw new Error(`ASN.1 解析失败: ${error.message}`);
   }
 }
-
-// DN OID 到短名称的映射（用于 UI 绑定）
-const DN_OID_SHORT_NAMES: Record<string, string> = {
-  '2.5.4.3': 'CN',
-  '2.5.4.6': 'C',
-  '2.5.4.7': 'L',
-  '2.5.4.8': 'ST',
-  '2.5.4.10': 'O',
-  '2.5.4.11': 'OU',
-  '2.5.4.9': 'STREET',
-  '2.5.4.5': 'SERIALNUMBER',
-  '1.2.840.113549.1.9.1': 'E',
-};
 
 // 从 ASN.1 解析 Distinguished Name
 function parseDistinguishedNameFromAsn1(
