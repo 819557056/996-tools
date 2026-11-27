@@ -8,7 +8,7 @@ const NONCE = '1.3.6.1.5.5.7.48.1.2', BASIC = '1.3.6.1.5.5.7.48.1.1', OCSP_SIGNI
 const HASHES: Record<string, string> = { '1.3.14.3.2.26': 'SHA-1', '2.16.840.1.101.3.4.2.1': 'SHA-256' }
 const SCOPE = '仅验证导入材料，不查询在线状态或系统信任库 / Imported materials only; no online status or system trust lookup'
 type Status = 'good' | 'revoked' | 'unknown'
-export type RevocationMode = 'request-create' | 'request-inspect' | 'response-create' | 'response-verify' | 'crl-inspect'
+export type RevocationMode = 'request-create' | 'request-inspect' | 'response-create' | 'response-verify' | 'crl-inspect' | 'crl-verify'
 export interface RevocationInput {
   mode: RevocationMode; target: string; issuer: string; responder: string; privateKey: string; password: string
   request: string; response: string; crl: string; hashAlgorithm: 'SHA-1' | 'SHA-256'; nonce: boolean
@@ -307,10 +307,15 @@ async function runCrlInspection(input: RevocationInput): Promise<RevocationResul
   const inspection = await crlSignatureReport(crl, issuer, input.userId)
   result.crlInspection = inspection
   if (issuer) {
-    result.valid = !!(inspection.signatureValid && inspection.issuerMatches && metadata.timeValid)
+    result.valid = !!(inspection.signatureValid && inspection.issuerMatches && [0, 1].includes(crl.version))
     try {
-      const target = input.target.trim() ? certificate(input.target) : undefined
-      Object.assign(result.details, await crlUseChecks(crl, issuer, target, at, input.certificateUserId ?? input.userId))
+      if (input.mode === 'crl-verify') {
+        requireCa(issuer, 'cRLSign')
+      } else {
+        result.valid = result.valid && metadata.timeValid
+        const target = input.target.trim() ? certificate(input.target) : undefined
+        Object.assign(result.details, await crlUseChecks(crl, issuer, target, at, input.certificateUserId ?? input.userId))
+      }
     } catch (reason) {
       result.valid = false
       result.details.policyError = (reason as Error).message
@@ -319,10 +324,11 @@ async function runCrlInspection(input: RevocationInput): Promise<RevocationResul
   return result
 }
 export async function runRevocation(input: RevocationInput): Promise<RevocationResult> {
-  if (!globalThis.crypto?.subtle && !(input.mode === 'crl-inspect' && !input.issuer.trim())) fail('需要 HTTPS 或 localhost / HTTPS or localhost required')
+  const isCrl = input.mode === 'crl-inspect' || input.mode === 'crl-verify'
+  if (!globalThis.crypto?.subtle && !(isCrl && !input.issuer.trim())) fail('需要 HTTPS 或 localhost / HTTPS or localhost required')
   if ([input.userId, input.certificateUserId ?? input.userId].some(id => new TextEncoder().encode(id).length > 8191)) fail('SM2 userId 超过 8191 字节 / SM2 userId exceeds 8191 bytes')
   if (input.mode === 'request-inspect') return { details: inspectOcspRequest(input.request), artifacts: [] }
-  if (input.mode === 'crl-inspect') return runCrlInspection(input)
+  if (isCrl) return runCrlInspection(input)
   const issuer = certificate(input.issuer)
   if (input.mode === 'request-create') {
     const bytes = await createOcspRequest(certificate(input.target), issuer, { ...input, userId: input.certificateUserId ?? input.userId })

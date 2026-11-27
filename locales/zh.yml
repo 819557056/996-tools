@@ -114,6 +114,9 @@ tools:
   pdfVerify:
     title: "PDF 本地验签"
     description: "离线检查 PDF 签名、摘要、证书及签名覆盖范围"
+  crlVerify:
+    title: "CRL 验签"
+    description: "解析证书吊销列表（CRL），使用签发 CA 证书验证 CRL 签名"
   offlineRevocation:
     title: "OCSP / CRL 离线工具"
     description: "生成 OCSP 请求和测试响应，离线校验响应及 CRL"

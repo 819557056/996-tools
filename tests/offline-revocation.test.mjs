@@ -172,6 +172,14 @@ test('CRL inspection accepts a lone intermediate CRL signer with only cRLSign us
   const tampered = await api.runRevocation({ ...input, crl: hex(changed), issuer: asText(signer) })
   assert.equal(tampered.crlInspection.issuerMatches, true)
   assert.equal(tampered.crlInspection.signatureValid, false)
+  const standalone = { ...input, mode: 'crl-verify', issuer: asText(signer) }
+  assert.equal((await api.runRevocation(standalone)).valid, true)
+  signer.extensions.find(ext => ext.extnID === '2.5.29.15').extnValue = new a.OctetString({ valueHex: new a.BitString({ valueHex: Uint8Array.of(4).buffer, unusedBits: 2 }).toBER(false) })
+  await signer.sign(root.identity.key, 'SHA-256')
+  const unauthorized = await api.runRevocation({ ...standalone, issuer: asText(signer) })
+  assert.equal(unauthorized.crlInspection.signatureValid, true)
+  assert.equal(unauthorized.valid, false)
+  assert.match(unauthorized.details.policyError, /cRLSign/)
 })
 
 test('CRL reports SM2 R and S, custom userId verification and freshness separately', async () => {
@@ -188,6 +196,11 @@ test('CRL reports SM2 R and S, custom userId verification and freshness separate
   assert.equal(result.details.timeValid, false)
   assert.equal(result.crlInspection.signatureValid, true)
   assert.equal(result.crlInspection.signatureName, 'SM3WithSM2')
+  const standalone = await api.runRevocation({ ...input, mode: 'crl-verify' })
+  assert.equal(standalone.valid, true)
+  assert.equal(standalone.details.timeValid, false)
+  assert.equal(standalone.crlInspection.issuerMatches, true)
+  assert.equal((await api.runRevocation({ ...input, mode: 'crl-verify', userId: 'wrong-id' })).valid, false)
   for (const value of Object.values(result.crlInspection.parts)) assert.match(value, /^[a-f0-9]{64}$/)
   assert.equal((await api.runRevocation({ ...input, userId: 'wrong-id' })).crlInspection.signatureValid, false)
 })

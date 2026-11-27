@@ -15,6 +15,7 @@ const router = createRouter({
         { path: '/tools/pdf-verify', name: 'pdf-verify', component: () => import('../views/tools/PdfVerify/index.vue') },
         { path: '/tools/pdf-seal', name: 'pdf-seal', redirect: '/tools/pdf-verify' },
         { path: '/tools/offline-revocation', name: 'offline-revocation', component: () => import('../views/tools/OfflineRevocation/index.vue') },
+        { path: '/tools/crl-verify', name: 'crl-verify', component: () => import('../views/tools/OfflineRevocation/index.vue'), props: { signatureOnly: true } },
         ...['ofd-seal', 'signature-debugger', 'seal-generator'].map(path => ({ path: `/tools/${path}`, redirect: '/' })),
         { path: '/tools/pki-workbench', name: 'pki-workbench', redirect: '/tools/csr-create' },
         ...localPkiTools.map(tool => ({ path: `/tools/${tool.mode}`, name: tool.mode, component: () => import('../views/tools/PkiTools/index.vue'), props: { mode: tool.mode } })),

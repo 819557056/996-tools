@@ -10,16 +10,17 @@ import { decodeMaterial } from '@/utils/crypto/material-format'
 import { downloadBlob } from '@/utils/download'
 import type { RevocationArtifact, RevocationInput, RevocationResult } from '@/utils/pki/revocation'
 
-const { locale } = useI18n()
+const props = defineProps<{ signatureOnly?: boolean }>()
+const { locale, t } = useI18n()
 const tr = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
-const initial = (): RevocationInput => ({ mode: 'request-create', target: '', issuer: '', responder: '', privateKey: '', password: '', request: '', response: '', crl: '', hashAlgorithm: 'SHA-256', nonce: true, status: 'good', thisUpdate: new Date(Date.now() - 60000).toISOString(), nextUpdate: new Date(Date.now() + 86400000).toISOString(), revocationTime: new Date(Date.now() - 3600000).toISOString(), reason: 0, userId: '1234567812345678', certificateUserId: '1234567812345678' })
+const initial = (mode: RevocationInput['mode'] = props.signatureOnly ? 'crl-verify' : 'request-create'): RevocationInput => ({ mode, target: '', issuer: '', responder: '', privateKey: '', password: '', request: '', response: '', crl: '', hashAlgorithm: 'SHA-256', nonce: true, status: 'good', thisUpdate: new Date(Date.now() - 60000).toISOString(), nextUpdate: new Date(Date.now() + 86400000).toISOString(), revocationTime: new Date(Date.now() - 3600000).toISOString(), reason: 0, userId: '1234567812345678', certificateUserId: '1234567812345678' })
 const form = reactive(initial()), busy = ref(false), error = ref(''), result = ref<RevocationResult>(), epoch = ref(0)
 let worker: Worker | undefined, version = 0
 const modes = [['request-create', '制作 OCSP 请求', 'Create OCSP request'], ['request-inspect', '解析 OCSP 请求', 'Inspect OCSP request'], ['response-create', '构造离线测试响应', 'Create offline test response'], ['response-verify', '解析并校验 OCSP 响应', 'Inspect and verify OCSP response'], ['crl-inspect', '解析并校验 CRL', 'Inspect and verify CRL']]
 const needRequest = computed(() => ['request-inspect', 'response-create', 'response-verify'].includes(form.mode))
 const needTarget = computed(() => ['request-create', 'response-verify', 'crl-inspect'].includes(form.mode))
 const needResponder = computed(() => ['response-create', 'response-verify'].includes(form.mode))
-const crlMode = computed(() => form.mode === 'crl-inspect')
+const crlMode = computed(() => form.mode === 'crl-inspect' || form.mode === 'crl-verify')
 const crlPage = ref(0), pageSize = 25
 const entryCount = computed(() => result.value?.crlEntries?.length ?? 0)
 const pageEntries = computed(() => result.value?.crlEntries?.slice(crlPage.value * pageSize, (crlPage.value + 1) * pageSize) ?? [])
@@ -28,7 +29,9 @@ const readingCrl = ref(false), readingIssuer = ref(false), readingTarget = ref(f
 const readingFiles = computed(() => readingCrl.value || readingIssuer.value || readingTarget.value)
 const actionLabel = computed(() => crlMode.value ? (form.issuer.trim() ? tr('解析并验签', 'Inspect and verify') : tr('解析 CRL', 'Inspect CRL')) : tr('运行', 'Run'))
 function cancel() { version++; worker?.terminate(); worker = undefined; busy.value = false }
-function clear() { cancel(); epoch.value++; Object.assign(form, initial(), { mode: crlMode.value ? 'crl-inspect' : 'request-create' }); error.value = ''; result.value = undefined }
+function reset(mode?: RevocationInput['mode']) { cancel(); epoch.value++; Object.assign(form, initial(mode)); error.value = ''; result.value = undefined }
+function clear() { reset(crlMode.value ? form.mode : undefined) }
+watch(() => props.signatureOnly, () => reset())
 watch(() => form.mode, () => { cancel(); epoch.value++; error.value = ''; result.value = undefined })
 watch(form, () => { result.value = undefined }, { deep: true })
 watch(readingFiles, reading => { if (reading) { error.value = ''; result.value = undefined } }, { flush: 'sync' })
@@ -66,19 +69,19 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
 <template>
   <section class="max-w-6xl mx-auto space-y-6 min-w-0">
     <header class="space-y-3">
-      <h1 class="text-2xl font-semibold">{{ tr('离线 OCSP / CRL', 'Offline OCSP / CRL') }}</h1>
-      <p class="text-sm text-muted-foreground">{{ tr('制作 OCSP 请求，按请求签发测试响应，或校验已有响应与 CRL。所有材料由你提供。', 'Create OCSP requests, sign test responses, or verify imported responses and CRLs using your own materials.') }}</p>
-      <p class="flex items-center gap-2 text-sm text-primary"><ShieldCheck class="w-4 h-4" />{{ tr('纯前端处理，不连接 OCSP、CRL 或 AIA 服务', 'Local browser processing; no OCSP, CRL or AIA service connections') }}</p>
+      <h1 class="text-2xl font-semibold">{{ signatureOnly ? t('tools.crlVerify.title') : tr('离线 OCSP / CRL', 'Offline OCSP / CRL') }}</h1>
+      <p class="text-sm text-muted-foreground">{{ signatureOnly ? t('tools.crlVerify.description') : tr('制作 OCSP 请求，按请求签发测试响应，或校验已有响应与 CRL。所有材料由你提供。', 'Create OCSP requests, sign test responses, or verify imported responses and CRLs using your own materials.') }}</p>
+      <p class="flex items-center gap-2 text-sm text-primary"><ShieldCheck class="w-4 h-4" />{{ signatureOnly ? tr('文件仅在浏览器本地处理', 'Files are processed locally in your browser') : tr('纯前端处理，不连接 OCSP、CRL 或 AIA 服务', 'Local browser processing; no OCSP, CRL or AIA service connections') }}</p>
       <p v-if="!crlMode" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">{{ tr('生成的 OCSP 响应仅用于离线测试，good / revoked / unknown 由你指定，不代表真实在线吊销状态。签名有效也不等于系统信任或实时有效。', 'Generated OCSP responses are offline test materials. You choose good / revoked / unknown; these are not live revocation results. A valid signature does not establish system trust or current status.') }}</p>
     </header>
     <div class="grid gap-6 items-start" :class="crlMode ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'xl:grid-cols-2'">
       <form class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" @submit.prevent="execute">
         <fieldset :key="epoch" :disabled="busy" class="space-y-5 min-w-0">
-          <label class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span><select v-model="form.mode" :aria-label="tr('操作', 'Operation')" class="tool-input"><option v-for="mode in modes" :key="mode[0]" :value="mode[0]">{{ tr(mode[1], mode[2]) }}</option></select></label>
+          <label v-if="!signatureOnly" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span><select v-model="form.mode" :aria-label="tr('操作', 'Operation')" class="tool-input"><option v-for="mode in modes" :key="mode[0]" :value="mode[0]">{{ tr(mode[1], mode[2]) }}</option></select></label>
           <template v-if="crlMode">
             <PkiMaterialInput v-model="form.crl" v-model:reading="readingCrl" label="CRL" header="X509 CRL" file-accept=".crl,.der,.pem,.txt" />
             <PkiMaterialInput v-model="form.issuer" v-model:reading="readingIssuer" :label="tr('签发者 CA 证书', 'Issuer CA certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional />
-            <details class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('查询目标证书的吊销记录（可选）', 'Look up a certificate in this CRL (optional)') }}</summary>
+            <details v-if="!signatureOnly" class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('查询目标证书的吊销记录（可选）', 'Look up a certificate in this CRL (optional)') }}</summary>
               <PkiMaterialInput v-model="form.target" v-model:reading="readingTarget" class="mt-3" :label="tr('目标证书', 'Target certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional />
             </details>
           </template>
@@ -105,7 +108,11 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
             <p class="text-xs text-muted-foreground">{{ tr('请求中的 CertID 和 Nonce 将原样绑定到响应。必须拥有匹配的签发者或授权响应者私钥；不会替未知 CA 伪造响应。材料与口令仅保存在当前页面内存。', 'CertIDs and nonce remain bound to the request. A matching issuer or authorized responder key is required. Materials and passwords remain in page memory.') }}</p>
           </template>
           <PkiMaterialInput v-if="form.mode === 'response-verify'" v-model="form.response" :label="tr('OCSP 响应', 'OCSP response')" header="OCSP RESPONSE" />
-          <details v-if="form.mode !== 'request-inspect'" class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('SM2 参数', 'SM2 options') }}</summary><label v-if="form.mode !== 'request-create'" class="block mt-3 space-y-2"><span>{{ tr('OCSP / CRL 签名 userId', 'OCSP / CRL signature userId') }}</span><input v-model="form.userId" class="tool-input" /></label><label class="block mt-3 space-y-2"><span>{{ tr('证书签名 userId', 'Certificate signature userId') }}</span><input v-model="form.certificateUserId" class="tool-input" /></label></details>
+          <details v-if="form.mode !== 'request-inspect'" class="text-sm">
+            <summary class="cursor-pointer text-muted-foreground">{{ tr('SM2 参数', 'SM2 options') }}</summary>
+            <label v-if="form.mode !== 'request-create'" class="block mt-3 space-y-2"><span>{{ signatureOnly ? tr('CRL 签名 userId', 'CRL signature userId') : tr('OCSP / CRL 签名 userId', 'OCSP / CRL signature userId') }}</span><input v-model="form.userId" class="tool-input" /></label>
+            <label v-if="!signatureOnly" class="block mt-3 space-y-2"><span>{{ tr('证书签名 userId', 'Certificate signature userId') }}</span><input v-model="form.certificateUserId" class="tool-input" /></label>
+          </details>
         </fieldset>
         <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingFiles || (crlMode && !form.crl.trim())">{{ busy ? tr('本地处理中…', 'Processing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="clear">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
@@ -115,7 +122,10 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
         <p v-if="!result" class="text-sm text-muted-foreground">{{ crlMode ? tr('拖入 CRL 可解析文件。验签只需再提供签发此 CRL 的一张 CA 证书。', 'Drop a CRL to inspect it. To verify its signature, also provide the single CA certificate that signed it.') : tr('填写材料后运行。生成结果支持 Hex / Base64、头尾、换行与 DER 下载。', 'Enter materials and run. Generated results support Hex / Base64, headers, wrapping and DER downloads.') }}</p>
         <template v-else>
           <CrlInspectionTable v-if="result.crlInspection" :report="result.crlInspection" :certificate-error="result.details.certificateError as string | undefined" />
-          <p v-if="result.valid !== undefined" role="status" class="font-medium" :class="result.valid ? 'text-green-700 dark:text-green-400' : 'text-destructive'">{{ result.valid ? tr('导入材料的离线检查通过', 'Offline material checks passed') : tr('离线检查未通过', 'Offline checks failed') }}</p>
+          <p v-if="result.valid !== undefined" role="status" class="font-medium" :class="result.valid ? 'text-green-700 dark:text-green-400' : 'text-destructive'">
+            <template v-if="signatureOnly">{{ result.valid ? tr('CRL 签名及签发者 DN 验证通过', 'CRL signature and issuer DN verified') : tr('CRL 验证未通过', 'CRL verification failed') }}</template>
+            <template v-else>{{ result.valid ? tr('导入材料的离线检查通过', 'Offline material checks passed') : tr('离线检查未通过', 'Offline checks failed') }}</template>
+          </p>
           <dl class="space-y-3 text-sm"><div v-for="field in fields" :key="field.key" class="grid sm:grid-cols-[9rem_minmax(0,1fr)] gap-1"><dt class="text-muted-foreground">{{ field.label }}</dt><dd class="break-all whitespace-pre-wrap">{{ field.value }}</dd></div></dl>
           <details v-if="entryCount" class="border-t pt-3 text-sm">
             <summary class="cursor-pointer font-medium">{{ tr('吊销记录', 'Revoked certificates') }} ({{ entryCount }})</summary>

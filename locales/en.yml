@@ -114,6 +114,9 @@ tools:
   pdfVerify:
     title: "Local PDF verification"
     description: "Check PDF signatures, digests, certificates and byte coverage offline"
+  crlVerify:
+    title: "Verify CRL signature"
+    description: "Inspect a certificate revocation list (CRL) and verify its signature with the issuing CA certificate"
   offlineRevocation:
     title: "Offline OCSP / CRL"
     description: "Create OCSP requests and test responses; verify OCSP and CRLs offline"
