@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ShieldCheck, Download } from 'lucide-vue-next'
+import { BasicConstraints, Certificate } from 'pkijs'
+import { ShieldCheck, Download, Upload } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PkiMaterialInput from '@/components/crypto/PkiMaterialInput.vue'
 import PkiResultDetails from '@/components/crypto/PkiResultDetails.vue'
 import EncodedOutput from '@/components/crypto/EncodedOutput.vue'
 import { localPkiTools, type PkiMode } from '@/lib/local-pki-tools'
-import { decodeMaterial } from '@/utils/crypto/material-format'
+import { decodeMaterial, formatMaterial } from '@/utils/crypto/material-format'
 import { downloadBlob } from '@/utils/download'
+import { schema } from '@/utils/pki/core'
 import type { PkiInput, PkiResult, PkiArtifact } from '@/utils/pki/operations'
 import { MAX_CONTENT_BYTES, MAX_ENCODED_BYTES } from '@/utils/pki/limits'
 
@@ -19,9 +21,15 @@ const tool = computed(() => localPkiTools.find(item => item.mode === props.mode)
 const fresh = (): PkiInput => ({ mode: props.mode, action: 'create', algorithm: 'SM2', rsaBits: 2048, commonName: '', organization: '', country: 'CN', sans: '', ca: false, days: 365, privateKey: '', privateKeyPassword: '', cert: '', issuer: '', roots: '', intermediates: '', csr: '', password: '', alias: 'signer', content: new Uint8Array(), encoded: '', encoding: 'auto', signatureMode: 'SM2', userId: '1234567812345678' })
 const form = reactive(fresh()), busy = ref(false), error = ref(''), result = ref<PkiResult>(), contentText = ref(''), contentFile = ref<File>(), useFile = ref(false)
 const inputEpoch = ref(0)
-const readingCsr = ref(false)
+const readingCsr = ref(false), readingCert = ref(false), readingIntermediates = ref(false), readingRoots = ref(false)
+const readingMaterials = computed(() => readingCsr.value || readingCert.value || readingIntermediates.value || readingRoots.value)
+const certInput = ref<InstanceType<typeof PkiMaterialInput>>()
+const intermediatesInput = ref<InstanceType<typeof PkiMaterialInput>>()
+const rootsInput = ref<InstanceType<typeof PkiMaterialInput>>()
+const panelDragging = ref(false)
 const createMode = computed(() => ['csr-create', 'self-signed-certificate'].includes(props.mode))
 const cipherMode = computed(() => ['certificate-encrypt', 'certificate-envelope'].includes(props.mode))
+const chainMode = computed(() => props.mode === 'certificate-chain')
 const needCert = computed(() => !['csr-create', 'csr-parse', 'self-signed-certificate'].includes(props.mode) && !(props.mode === 'certificate-encrypt' && form.action === 'open'))
 const needKey = computed(() => createMode.value || props.mode === 'pkcs12-create' || cipherMode.value && form.action === 'open')
 const needContent = computed(() => cipherMode.value && form.action === 'create' || props.mode === 'certificate-verify' && form.action === 'data')
@@ -30,16 +38,133 @@ const actionLabel = computed(() => props.mode === 'csr-create' ? tr('生成 CSR'
 let worker: Worker | undefined
 let requestVersion = 0
 let encodedImportVersion = 0
+let chainDropVersion = 0
 function cancel() { requestVersion++; worker?.terminate(); worker = undefined; busy.value = false }
-function reset() { cancel(); inputEpoch.value++; encodedImportVersion++; Object.assign(form, fresh()); form.action = props.mode === 'certificate-verify' ? 'certificate' : 'create'; result.value = undefined; error.value = ''; contentText.value = ''; contentFile.value = undefined; useFile.value = false }
+function reset() { chainDropVersion++; panelDragging.value = false; cancel(); inputEpoch.value++; encodedImportVersion++; Object.assign(form, fresh()); form.action = props.mode === 'certificate-verify' ? 'certificate' : 'create'; result.value = undefined; error.value = ''; contentText.value = ''; contentFile.value = undefined; useFile.value = false }
 watch(() => props.mode, reset, { immediate: true })
-watch(() => form.action, () => { cancel(); inputEpoch.value++; encodedImportVersion++; result.value = undefined; error.value = '' })
+watch(() => form.action, () => { chainDropVersion++; panelDragging.value = false; cancel(); inputEpoch.value++; encodedImportVersion++; result.value = undefined; error.value = '' })
 watch(() => form.encoded, () => { encodedImportVersion++ }, { flush: 'sync' })
 watch([form, contentText, contentFile, useFile], () => { result.value = undefined }, { deep: true })
-watch(readingCsr, reading => { if (reading) { result.value = undefined; error.value = '' } }, { flush: 'sync' })
+watch(readingMaterials, reading => { if (reading) { result.value = undefined; error.value = '' } }, { flush: 'sync' })
 onBeforeUnmount(reset)
+function onChainMaterialImported() {
+  if (chainMode.value && form.cert.trim() && form.roots.trim() && !readingMaterials.value && !busy.value) void execute()
+}
+function hasDraggedFiles(event: DragEvent) {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files') || !!event.dataTransfer?.files?.length
+}
+function isCaCertificate(cert: Certificate) {
+  const ext = cert.extensions?.find(item => item.extnID === '2.5.29.19')
+  if (!ext) return false
+  try { return !!new BasicConstraints({ schema: schema(ext.extnValue.valueBlock.valueHexView) }).cA } catch { return false }
+}
+async function parseDroppedCertificates(file: File): Promise<{ pem: string; cert: Certificate; filename: string }[]> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let text = ''
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim() } catch { /* Binary DER. */ }
+  const toEntry = (derBytes: Uint8Array) => ({
+    pem: formatMaterial(derBytes, { encoding: 'base64', header: 'CERTIFICATE', lineLength: 64 }),
+    cert: new Certificate({ schema: schema(derBytes) }),
+    filename: file.name,
+  })
+  if (text.startsWith('-----BEGIN ')) {
+    const pattern = /-----BEGIN ([A-Z0-9]+(?:[ -][A-Z0-9]+)*)-----[\s\S]*?-----END \1-----/g
+    const blocks = Array.from(text.matchAll(pattern))
+    if (!blocks.length || text.replace(pattern, '').trim() || blocks.some(block => block[1] !== 'CERTIFICATE')) {
+      throw new Error(tr('证书文件需为有效的 CERTIFICATE PEM 或 DER 格式', 'Expected valid CERTIFICATE PEM or DER files'))
+    }
+    return blocks.map(block => toEntry(decodeMaterial(block[0], 'pem')))
+  }
+  if (text && /^[A-Za-z0-9+/=\s]+$/.test(text)) return [toEntry(decodeMaterial(text, 'auto'))]
+  return [toEntry(bytes)]
+}
+async function importChainDroppedFiles(files: File[]) {
+  if (!files.length || busy.value || !chainMode.value) return
+  error.value = ''
+  if (files.length > 16 || files.some(file => file.size > 20 * 1024 * 1024)) {
+    error.value = tr('最多 16 个文件，每个不超过 20 MB', 'At most 16 files, 20 MB each')
+    return
+  }
+  if (files.some(file => file.size === 0)) {
+    error.value = tr('文件内容不能为空', 'Files must not be empty')
+    return
+  }
+  const currentDrop = ++chainDropVersion
+  try {
+    const items = (await Promise.all(files.map(parseDroppedCertificates))).flat()
+    if (currentDrop !== chainDropVersion) return
+    if (items.length > 17) throw new Error(tr('最多导入 1 张待验证证书和 16 张链证书', 'At most 1 leaf certificate and 16 chain certificates'))
+    if (items.length === 1) {
+      const item = items[0]
+      const selfSigned = item.cert.subject.isEqual(item.cert.issuer)
+      const ca = isCaCertificate(item.cert)
+      if (!form.cert.trim() || !ca) certInput.value?.setImported(item.pem, item.filename)
+      else if (selfSigned) rootsInput.value?.setImported(item.pem, item.filename)
+      else intermediatesInput.value?.setImported(item.pem, item.filename)
+      onChainMaterialImported()
+      return
+    }
+    const selfSignedFlags = items.map(item => item.cert.subject.isEqual(item.cert.issuer))
+    const caFlags = items.map(item => isCaCertificate(item.cert))
+    const issuesOtherFlags = items.map((item, i) => items.some((other, j) => j !== i && !other.cert.subject.isEqual(other.cert.issuer) && other.cert.issuer.isEqual(item.cert.subject)))
+    let leafIndex = items.findIndex((_, i) => !caFlags[i] && !issuesOtherFlags[i])
+    if (leafIndex < 0) leafIndex = items.findIndex((_, i) => !issuesOtherFlags[i] && !selfSignedFlags[i])
+    if (leafIndex < 0) leafIndex = 0
+    const rest = items.filter((_, i) => i !== leafIndex)
+    let rootItems = rest.filter(item => item.cert.subject.isEqual(item.cert.issuer))
+    let interItems = rest.filter(item => !item.cert.subject.isEqual(item.cert.issuer))
+    if (!rootItems.length && !form.roots.trim()) {
+      const topAnchors = interItems.filter(item => !rest.some(other => other !== item && item.cert.issuer.isEqual(other.cert.subject)))
+      if (topAnchors.length) {
+        rootItems = topAnchors
+        interItems = interItems.filter(item => !topAnchors.includes(item))
+      }
+    }
+    certInput.value?.setImported(items[leafIndex].pem, items[leafIndex].filename)
+    if (interItems.length) intermediatesInput.value?.setImported(interItems.map(item => item.pem).join('\n'), [...new Set(interItems.map(item => item.filename))].join(', '))
+    if (rootItems.length) rootsInput.value?.setImported(rootItems.map(item => item.pem).join('\n'), [...new Set(rootItems.map(item => item.filename))].join(', '))
+    onChainMaterialImported()
+  } catch (reason) {
+    if (currentDrop === chainDropVersion) error.value = `${files[0].name} · ${(reason as Error).message}`
+  }
+}
+function onWorkspaceDragOver(event: DragEvent) {
+  if (!chainMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = busy.value ? 'none' : 'copy'
+}
+function onWorkspaceDrop(event: DragEvent) {
+  if (!chainMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  panelDragging.value = false
+  if (!busy.value) void importChainDroppedFiles(Array.from(event.dataTransfer?.files ?? []))
+}
+function onPanelDragOver(event: DragEvent) {
+  if (!chainMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (busy.value) {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+    panelDragging.value = false
+    return
+  }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  panelDragging.value = true
+}
+function onPanelDragLeave(event: DragEvent) {
+  const panel = event.currentTarget as HTMLElement
+  const related = event.relatedTarget as Node | null
+  if (!related || !panel.contains(related)) panelDragging.value = false
+}
+function onPanelDrop(event: DragEvent) {
+  if (!chainMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  panelDragging.value = false
+  if (!busy.value) void importChainDroppedFiles(Array.from(event.dataTransfer?.files ?? []))
+}
 async function execute() {
-  if (busy.value || readingCsr.value) return
+  if (busy.value || readingMaterials.value) return
   result.value = undefined; error.value = ''; busy.value = true
   const version = ++requestVersion
   try {
@@ -76,7 +201,7 @@ async function chooseEncoded(event: Event) {
 </script>
 
 <template>
-  <section class="max-w-6xl mx-auto space-y-6 min-w-0" :key="mode">
+  <section class="max-w-6xl mx-auto space-y-6 min-w-0" :key="mode" @dragenter="onWorkspaceDragOver" @dragover="onWorkspaceDragOver" @drop="onWorkspaceDrop">
     <header class="space-y-3">
       <h1 class="text-2xl font-semibold tracking-tight">{{ tr(tool.title, tool.en) }}</h1>
       <p class="text-sm text-muted-foreground">{{ tr(tool.description, tool.enDescription) }}</p>
@@ -110,13 +235,16 @@ async function chooseEncoded(event: Event) {
             <label class="flex items-center gap-2 text-sm"><input v-model="form.ca" type="checkbox" />{{ tr('CA 证书用途', 'CA certificate usage') }}</label>
             <label v-if="mode === 'self-signed-certificate'" class="block text-sm space-y-2"><span>{{ tr('有效期（天）', 'Validity (days)') }}</span><input v-model.number="form.days" type="number" min="1" max="36500" required class="tool-input" /></label>
           </template>
-          <PkiMaterialInput v-if="needCert" v-model="form.cert" :label="mode === 'pkcs12-create' ? tr('证书及证书链', 'Certificate and chain') : tr('证书', 'Certificate')" header="CERTIFICATE" :multiple="mode === 'pkcs12-create'" />
+          <PkiMaterialInput v-if="needCert" ref="certInput" v-model="form.cert" v-model:reading="readingCert"
+            :label="mode === 'pkcs12-create' ? tr('证书及证书链', 'Certificate and chain') : tr('证书', 'Certificate')" header="CERTIFICATE"
+            :multiple="mode === 'pkcs12-create'" :file-accept="chainMode ? '.cer,.crt,.pem,.der,.txt' : undefined"
+            :multi-drop="chainMode ? importChainDroppedFiles : undefined" @imported="onChainMaterialImported" />
           <PkiMaterialInput v-if="mode === 'csr-parse'" v-model="form.csr" v-model:reading="readingCsr" label="CSR" header="CERTIFICATE REQUEST"
             file-accept=".p10,.csr,.req,.pem,.der,.txt" :hint="tr('或粘贴 PEM / Base64 / Hex', 'Or paste PEM / Base64 / Hex')" @imported="execute" />
           <PkiMaterialInput v-if="mode === 'certificate-verify' && form.action === 'certificate'" v-model="form.issuer" :label="tr('签发者证书（自签证书可留空）', 'Issuer certificate (optional for self-signed)')" header="CERTIFICATE" optional />
           <template v-if="mode === 'certificate-chain'">
-            <PkiMaterialInput v-model="form.intermediates" :label="tr('中间证书', 'Intermediate certificates')" header="CERTIFICATE" multiple optional />
-            <PkiMaterialInput v-model="form.roots" :label="tr('明确受信任的根证书', 'Explicitly trusted root certificates')" header="CERTIFICATE" multiple />
+            <PkiMaterialInput ref="intermediatesInput" v-model="form.intermediates" v-model:reading="readingIntermediates" :label="tr('中间证书', 'Intermediate certificates')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der,.txt" multiple optional @imported="onChainMaterialImported" />
+            <PkiMaterialInput ref="rootsInput" v-model="form.roots" v-model:reading="readingRoots" :label="tr('明确受信任的根证书', 'Explicitly trusted root certificates')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der,.txt" multiple @imported="onChainMaterialImported" />
             <p class="text-xs text-muted-foreground">{{ tr('验证所选信任根下的签名、有效期、CA、KeyUsage 和路径长度。不读取系统信任库，不检查吊销或主机名；不支持的策略约束会返回失败。', 'Checks signatures, validity, CA, KeyUsage and path length under your selected anchors. Does not read system trust, check revocation or hostnames; unsupported policy constraints fail.') }}</p>
           </template>
           <template v-if="mode === 'pkcs12-create'">
@@ -139,12 +267,27 @@ async function chooseEncoded(event: Event) {
           <p v-if="mode === 'certificate-encrypt'" class="text-xs text-muted-foreground">{{ tr('RSA 使用 OAEP / SHA-256，适合短数据；SM2 输出 ASN.1 DER 密文。大文件请使用证书数字信封。', 'RSA uses OAEP / SHA-256 for short data; SM2 outputs ASN.1 DER ciphertext. Use a digital envelope for large files.') }}</p>
           <p v-if="mode === 'certificate-envelope'" class="text-xs text-muted-foreground">{{ tr('单接收者 CMS：RSA-OAEP + AES-256-CBC 或 SM2 + SM4-CBC。信封提供保密性，不包含发送者签名；解密成功不等于已验签。', 'Single-recipient CMS: RSA-OAEP + AES-256-CBC or SM2 + SM4-CBC. Envelopes provide confidentiality without a sender signature; decryption is not signature verification.') }}</p>
         </fieldset>
-        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingCsr || (mode === 'csr-parse' && !form.csr.trim())">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
+        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingMaterials || (mode === 'csr-parse' && !form.csr.trim())">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
-      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" aria-live="polite">
+      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0 transition-colors"
+        :class="chainMode && panelDragging ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : ''"
+        aria-live="polite"
+        @dragenter="onPanelDragOver" @dragover="onPanelDragOver" @dragleave="onPanelDragLeave" @drop="onPanelDrop">
         <h2 class="text-lg font-semibold">{{ tr('处理结果', 'Result') }}</h2>
-        <p v-if="!result" class="text-sm text-muted-foreground">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
+        <div v-if="!result && chainMode" data-chain-result-dropzone
+          class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-10 text-center transition-colors"
+          :class="panelDragging ? 'border-primary bg-primary/10' : 'border-muted-foreground/30 bg-muted/15 hover:border-primary/50 hover:bg-muted/30'"
+          @click="certInput?.openPicker()">
+          <Upload aria-hidden="true" class="pointer-events-none size-8 transition-colors" :class="panelDragging ? 'text-primary' : 'text-muted-foreground'" />
+          <p class="pointer-events-none text-sm font-medium text-foreground break-words">
+            {{ panelDragging ? tr('松开鼠标自动识别证书链角色并验证', 'Drop certificates here to classify and validate') : tr('拖入待验证证书、中间证书或根证书文件即可自动归类并验证。', 'Drop leaf, intermediate or root certificate files here to classify and validate automatically.') }}
+          </p>
+          <p class="pointer-events-none text-xs text-muted-foreground break-words">
+            {{ tr('支持一次拖入多张证书（.cer / .crt / .pem / .der）或完整证书链 PEM 文件', 'Supports dropping multiple certificate files (.cer / .crt / .pem / .der) or a full-chain PEM bundle at once') }}
+          </p>
+        </div>
+        <p v-else-if="!result" class="text-sm text-muted-foreground">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
         <template v-else>
           <p v-if="result.status !== undefined" role="status" class="font-medium" :class="result.status ? 'text-green-700 dark:text-green-400' : 'text-destructive'">{{ result.status ? tr('验证通过（仅限下列检查范围）', 'Verification passed (within the scope below)') : tr('验证未通过', 'Verification failed') }}</p>
           <p v-if="mode === 'self-signed-certificate'" class="text-sm text-muted-foreground">{{ tr('自签证书不会自动获得操作系统或浏览器信任。', 'Self-signed certificates are not automatically trusted by operating systems or browsers.') }}</p>

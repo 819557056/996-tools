@@ -122,18 +122,41 @@ try {
   await main.getByRole('textbox', { name: '证书', exact: true }).fill('invalid')
   assert.equal(await main.getByRole('status').count(), 0)
   await goto('certificate-chain')
+  assert.equal(await main.getByLabel('选择 证书 文件', { exact: true }).count(), 1)
+  assert.equal(await main.getByLabel('选择 中间证书 文件', { exact: true }).count(), 1)
+  assert.equal(await main.getByLabel('选择 明确受信任的根证书 文件', { exact: true }).count(), 1)
   await main.getByRole('textbox', { name: '证书', exact: true }).fill(certPem)
-  await main.getByLabel('导入 明确受信任的根证书', { exact: true }).setInputFiles([
+  await main.getByLabel('选择 明确受信任的根证书 文件', { exact: true }).setInputFiles([
     { name: 'root-base64.txt', mimeType: 'text/plain', buffer: Buffer.from(Buffer.from(certHex, 'hex').toString('base64')) },
     { name: 'root-hex.txt', mimeType: 'text/plain', buffer: Buffer.from(certHex) },
   ])
   await page.waitForFunction(() => Array.from(document.querySelectorAll('main textarea')).some(input => (input.value.match(/-----BEGIN CERTIFICATE-----/g) || []).length === 2))
-  await run('验证'); assert.match(await main.getByRole('status').innerText(), /验证通过/)
+  await main.getByRole('status').filter({ hasText: '验证通过' }).waitFor()
+  const dropChainFiles = (locator, files) => locator.evaluate((target, items) => {
+    const data = new DataTransfer()
+    for (const item of items) data.items.add(new File([Uint8Array.from(item.bytes)], item.filename))
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
+  }, files.map(item => ({ filename: item.filename, bytes: Array.from(item.bytes) })))
+  await main.getByRole('button', { name: '清空材料', exact: true }).click()
+  const certBytes = Buffer.from(certHex, 'hex')
+  await dropChainFiles(main.locator('[data-chain-result-dropzone]'), [
+    { filename: 'dropped-leaf.cer', bytes: certBytes },
+    { filename: 'dropped-root.cer', bytes: certBytes },
+  ])
+  await main.getByRole('status').filter({ hasText: '验证通过' }).waitFor()
+  assert.equal(await main.getByText('dropped-leaf.cer', { exact: true }).count(), 1)
+  assert.equal(await main.getByText('dropped-root.cer', { exact: true }).count(), 1)
+  await main.getByRole('button', { name: '清空材料', exact: true }).click()
+  await dropChainFiles(main.getByLabel('选择 证书 文件', { exact: true }), [
+    { filename: 'fullchain.pem', bytes: Buffer.from(`${certPem}\n${certPem}`) },
+  ])
+  await main.getByRole('status').filter({ hasText: '验证通过' }).waitFor()
+  assert.equal(await main.getByText('fullchain.pem', { exact: true }).count(), 2)
   // Empty -> empty clear must invalidate reads even though the model value never changes.
   await main.getByRole('button', { name: '清空材料', exact: true }).click()
   const roots = main.getByRole('textbox', { name: '明确受信任的根证书', exact: true })
   assert.equal(await roots.inputValue(), '')
-  await delayedImport(main.getByLabel('导入 明确受信任的根证书', { exact: true }), {
+  await delayedImport(main.getByLabel('选择 明确受信任的根证书 文件', { exact: true }), {
     name: 'delayed-root.pem', mimeType: 'text/plain', buffer: Buffer.from(certPem),
   }, async () => {
     assert.equal(await roots.inputValue(), '')

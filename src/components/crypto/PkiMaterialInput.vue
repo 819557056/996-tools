@@ -116,6 +116,12 @@ function drop(event: DragEvent) {
 function openPicker() {
   if (!fileInput.value?.closest('fieldset:disabled')) fileInput.value?.click()
 }
+function setImported(value: string, filename: string) {
+  model.value = value
+  encoding.value = 'auto'
+  error.value = ''
+  importedFilename.value = filename
+}
 async function importFiles(files: File[]) {
   if (!files.length) return
   error.value = ''
@@ -125,6 +131,17 @@ async function importFiles(files: File[]) {
     if (!props.multiple && files.length > 1) throw new Error(tr('请一次选择一个文件', 'Choose one file at a time'))
     if (files.length > 16 || files.some(file => file.size > 20 * 1024 * 1024)) throw new Error(tr('最多 16 个文件，每个不超过 20 MB', 'At most 16 files, 20 MB each'))
     if (files.some(file => file.size === 0)) throw new Error(tr('文件内容不能为空', 'Files must not be empty'))
+    if (!props.multiple && files.length === 1 && props.multiDrop) {
+      const probeBytes = new Uint8Array(await files[0].arrayBuffer())
+      if (version !== importVersion) return
+      let probeText = ''
+      try { probeText = new TextDecoder('utf-8', { fatal: true }).decode(probeBytes).trim() } catch { /* Binary DER. */ }
+      if ((probeText.match(/-----BEGIN [A-Z0-9]+(?:[ -][A-Z0-9]+)*-----/g)?.length ?? 0) > 1) {
+        reading.value = false
+        await props.multiDrop(files)
+        return
+      }
+    }
     const texts = await Promise.all(files.map(async file => {
       const bytes = new Uint8Array(await file.arrayBuffer())
       let text = ''
@@ -149,7 +166,7 @@ async function importFiles(files: File[]) {
     }
   }
 }
-defineExpose({ importFiles, openPicker })
+defineExpose({ importFiles, openPicker, setImported })
 </script>
 <template>
   <div class="space-y-2 min-w-0 rounded-lg transition-colors" :class="!fileAccept && dragging ? 'ring-2 ring-primary/40 bg-primary/5' : ''"
@@ -163,7 +180,7 @@ defineExpose({ importFiles, openPicker })
       </span>
       <span v-if="reading" class="pointer-events-none text-xs text-muted-foreground break-words">{{ tr('正在读取文件…', 'Reading file…') }}</span>
       <span v-else-if="importedFilename" class="pointer-events-none max-w-full rounded bg-primary/10 px-2 py-0.5 font-mono text-xs text-primary break-all">{{ importedFilename }}</span>
-      <span v-else class="pointer-events-none text-xs text-muted-foreground break-words">{{ tr('支持格式：', 'Formats: ') + fileAccept.split(',').join(' · ') }}</span>
+      <span v-else class="pointer-events-none text-xs text-muted-foreground break-words">{{ tr('支持格式：', 'Formats: ') + fileAccept.split(',').join(' · ') + (multiple ? tr('（可多选）', ' (multiple)') : '') }}</span>
       <input ref="fileInput" type="file" :accept="fileAccept" :multiple="multiple"
         :aria-label="tr('选择 ' + label + ' 文件', 'Choose ' + label + ' file')"
         class="absolute inset-0 h-full w-full cursor-pointer opacity-0" @change="read" />
