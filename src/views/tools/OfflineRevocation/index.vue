@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Download, ShieldCheck } from 'lucide-vue-next'
+import { fromBER, Integer, Sequence } from 'asn1js'
+import { Download, ShieldCheck, Upload } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PkiMaterialInput from '@/components/crypto/PkiMaterialInput.vue'
 import EncodedOutput from '@/components/crypto/EncodedOutput.vue'
@@ -15,7 +16,11 @@ const { locale, t } = useI18n()
 const tr = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
 const initial = (mode: RevocationInput['mode'] = props.signatureOnly ? 'crl-verify' : 'request-create'): RevocationInput => ({ mode, target: '', issuer: '', responder: '', privateKey: '', password: '', request: '', response: '', crl: '', hashAlgorithm: 'SHA-256', nonce: true, status: 'good', thisUpdate: new Date(Date.now() - 60000).toISOString(), nextUpdate: new Date(Date.now() + 86400000).toISOString(), revocationTime: new Date(Date.now() - 3600000).toISOString(), reason: 0, userId: '1234567812345678', certificateUserId: '1234567812345678' })
 const form = reactive(initial()), busy = ref(false), error = ref(''), result = ref<RevocationResult>(), epoch = ref(0)
-let worker: Worker | undefined, version = 0
+let worker: Worker | undefined, version = 0, dropVersion = 0
+const crlInput = ref<InstanceType<typeof PkiMaterialInput>>()
+const issuerInput = ref<InstanceType<typeof PkiMaterialInput>>()
+const targetInput = ref<InstanceType<typeof PkiMaterialInput>>()
+const panelDragging = ref(false)
 const modes = [['request-create', '制作 OCSP 请求', 'Create OCSP request'], ['request-inspect', '解析 OCSP 请求', 'Inspect OCSP request'], ['response-create', '构造离线测试响应', 'Create offline test response'], ['response-verify', '解析并校验 OCSP 响应', 'Inspect and verify OCSP response'], ['crl-inspect', '解析并校验 CRL', 'Inspect and verify CRL']]
 const needRequest = computed(() => ['request-inspect', 'response-create', 'response-verify'].includes(form.mode))
 const needTarget = computed(() => ['request-create', 'response-verify', 'crl-inspect'].includes(form.mode))
@@ -29,13 +34,105 @@ const readingCrl = ref(false), readingIssuer = ref(false), readingTarget = ref(f
 const readingFiles = computed(() => readingCrl.value || readingIssuer.value || readingTarget.value)
 const actionLabel = computed(() => crlMode.value ? (form.issuer.trim() ? tr('解析并验签', 'Inspect and verify') : tr('解析 CRL', 'Inspect CRL')) : tr('运行', 'Run'))
 function cancel() { version++; worker?.terminate(); worker = undefined; busy.value = false }
-function reset(mode?: RevocationInput['mode']) { cancel(); epoch.value++; Object.assign(form, initial(mode)); error.value = ''; result.value = undefined }
+function reset(mode?: RevocationInput['mode']) { dropVersion++; panelDragging.value = false; cancel(); epoch.value++; Object.assign(form, initial(mode)); error.value = ''; result.value = undefined }
 function clear() { reset(crlMode.value ? form.mode : undefined) }
 watch(() => props.signatureOnly, () => reset())
-watch(() => form.mode, () => { cancel(); epoch.value++; error.value = ''; result.value = undefined })
+watch(() => form.mode, () => { dropVersion++; panelDragging.value = false; cancel(); epoch.value++; error.value = ''; result.value = undefined })
 watch(form, () => { result.value = undefined }, { deep: true })
 watch(readingFiles, reading => { if (reading) { error.value = ''; result.value = undefined } }, { flush: 'sync' })
-onBeforeUnmount(() => { cancel(); Object.assign(form, initial()) })
+onBeforeUnmount(() => { dropVersion++; panelDragging.value = false; cancel(); Object.assign(form, initial()) })
+function onCrlMaterialImported() {
+  if (crlMode.value && form.crl.trim() && !readingFiles.value && !busy.value) execute()
+}
+function hasDraggedFiles(event: DragEvent) {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files') || !!event.dataTransfer?.files?.length
+}
+async function classifyMaterialFile(file: File): Promise<'crl' | 'cert'> {
+  const ext = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? ''
+  if (ext === '.crl') return 'crl'
+  if (file.size === 0 || file.size > 20 * 1024 * 1024) return ext === '.cer' || ext === '.crt' ? 'cert' : 'crl'
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    let text = ''
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim() } catch { /* Binary DER. */ }
+    if (/^-----BEGIN [A-Z0-9 -]*CRL-----/.test(text)) return 'crl'
+    if (/^-----BEGIN (?:TRUSTED )?CERTIFICATE-----/.test(text)) return 'cert'
+    const derBytes = text && (text.startsWith('-----BEGIN ') || /^[A-Za-z0-9+/=\s]+$/.test(text))
+      ? decodeMaterial(text, text.startsWith('-----BEGIN ') ? 'pem' : 'auto')
+      : bytes
+    const parsed = fromBER(Uint8Array.from(derBytes).buffer)
+    if (parsed.offset === derBytes.length && parsed.result instanceof Sequence && parsed.result.valueBlock.value.length === 3 && parsed.result.valueBlock.value[0] instanceof Sequence) {
+      const tbs = parsed.result.valueBlock.value[0].valueBlock.value
+      if (tbs[0]?.idBlock.tagClass === 3 && tbs[0]?.idBlock.tagNumber === 0) return 'cert'
+      if (tbs[0] instanceof Integer && tbs[1] instanceof Sequence && tbs[2] instanceof Sequence && tbs[3] instanceof Sequence) return 'cert'
+      return 'crl'
+    }
+  } catch { /* Fall back to file extension. */ }
+  return ext === '.cer' || ext === '.crt' ? 'cert' : 'crl'
+}
+async function importDroppedMaterials(files: File[]) {
+  if (!files.length || busy.value || !crlMode.value) return
+  error.value = ''
+  if (files.length > 2) {
+    error.value = tr('最多同时拖入 2 个文件（CRL 与签发者 CA 证书）', 'Drop at most 2 files at once (CRL and issuer CA certificate)')
+    return
+  }
+  const currentDrop = ++dropVersion
+  if (files.length === 1) {
+    const kind = await classifyMaterialFile(files[0])
+    if (currentDrop !== dropVersion) return
+    await (kind === 'cert' ? issuerInput.value?.importFiles(files) : crlInput.value?.importFiles(files))
+    return
+  }
+  const kinds = await Promise.all(files.map(classifyMaterialFile))
+  if (currentDrop !== dropVersion) return
+  const crlIndex = kinds.indexOf('crl'), certIndex = kinds.indexOf('cert')
+  if (crlIndex < 0 || certIndex < 0) {
+    error.value = kinds[0] === 'cert'
+      ? tr('请拖入 1 个 CRL 文件和 1 个签发者 CA 证书文件，不支持同时导入多张 CA 证书', 'Drop one CRL file and one issuer CA certificate, not multiple CA certificates')
+      : tr('请一次拖入 1 个 CRL 文件（可同时附带 1 个签发者 CA 证书）', 'Drop one CRL file at a time (optionally together with one issuer CA certificate)')
+    return
+  }
+  await Promise.all([
+    crlInput.value?.importFiles([files[crlIndex]]),
+    issuerInput.value?.importFiles([files[certIndex]]),
+  ])
+}
+function onWorkspaceDragOver(event: DragEvent) {
+  if (!crlMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = busy.value ? 'none' : 'copy'
+}
+function onWorkspaceDrop(event: DragEvent) {
+  if (!crlMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  panelDragging.value = false
+  if (!busy.value) void importDroppedMaterials(Array.from(event.dataTransfer?.files ?? []))
+}
+function onPanelDragOver(event: DragEvent) {
+  if (!crlMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (busy.value) {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+    panelDragging.value = false
+    return
+  }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  panelDragging.value = true
+}
+function onPanelDragLeave(event: DragEvent) {
+  const panel = event.currentTarget as HTMLElement
+  const related = event.relatedTarget as Node | null
+  if (!related || !panel.contains(related)) panelDragging.value = false
+}
+function onPanelDrop(event: DragEvent) {
+  if (!crlMode.value || !hasDraggedFiles(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  panelDragging.value = false
+  if (!busy.value) void importDroppedMaterials(Array.from(event.dataTransfer?.files ?? []))
+}
 function execute() {
   if (busy.value || readingFiles.value || (crlMode.value && !form.crl.trim())) return
   error.value = ''; result.value = undefined
@@ -67,7 +164,7 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
 </script>
 
 <template>
-  <section class="max-w-6xl mx-auto space-y-6 min-w-0">
+  <section class="max-w-6xl mx-auto space-y-6 min-w-0" @dragenter="onWorkspaceDragOver" @dragover="onWorkspaceDragOver" @drop="onWorkspaceDrop">
     <header class="space-y-3">
       <h1 class="text-2xl font-semibold">{{ signatureOnly ? t('tools.crlVerify.title') : tr('离线 OCSP / CRL', 'Offline OCSP / CRL') }}</h1>
       <p class="text-sm text-muted-foreground">{{ signatureOnly ? t('tools.crlVerify.description') : tr('制作 OCSP 请求，按请求签发测试响应，或校验已有响应与 CRL。所有材料由你提供。', 'Create OCSP requests, sign test responses, or verify imported responses and CRLs using your own materials.') }}</p>
@@ -79,10 +176,10 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
         <fieldset :key="epoch" :disabled="busy" class="space-y-5 min-w-0">
           <label v-if="!signatureOnly" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span><select v-model="form.mode" :aria-label="tr('操作', 'Operation')" class="tool-input"><option v-for="mode in modes" :key="mode[0]" :value="mode[0]">{{ tr(mode[1], mode[2]) }}</option></select></label>
           <template v-if="crlMode">
-            <PkiMaterialInput v-model="form.crl" v-model:reading="readingCrl" label="CRL" header="X509 CRL" file-accept=".crl,.der,.pem,.txt" />
-            <PkiMaterialInput v-model="form.issuer" v-model:reading="readingIssuer" :label="tr('签发者 CA 证书', 'Issuer CA certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional />
+            <PkiMaterialInput ref="crlInput" v-model="form.crl" v-model:reading="readingCrl" label="CRL" header="X509 CRL" file-accept=".crl,.der,.pem,.txt" :multi-drop="importDroppedMaterials" @imported="onCrlMaterialImported" />
+            <PkiMaterialInput ref="issuerInput" v-model="form.issuer" v-model:reading="readingIssuer" :label="tr('签发者 CA 证书', 'Issuer CA certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional :multi-drop="importDroppedMaterials" @imported="onCrlMaterialImported" />
             <details v-if="!signatureOnly" class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('查询目标证书的吊销记录（可选）', 'Look up a certificate in this CRL (optional)') }}</summary>
-              <PkiMaterialInput v-model="form.target" v-model:reading="readingTarget" class="mt-3" :label="tr('目标证书', 'Target certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional />
+              <PkiMaterialInput ref="targetInput" v-model="form.target" v-model:reading="readingTarget" class="mt-3" :label="tr('目标证书', 'Target certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional @imported="onCrlMaterialImported" />
             </details>
           </template>
           <template v-else>
@@ -117,9 +214,24 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
         <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingFiles || (crlMode && !form.crl.trim())">{{ busy ? tr('本地处理中…', 'Processing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="clear">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
-      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" aria-live="polite">
+      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0 transition-colors"
+        :class="crlMode && panelDragging ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : ''"
+        aria-live="polite"
+        @dragenter="onPanelDragOver" @dragover="onPanelDragOver" @dragleave="onPanelDragLeave" @drop="onPanelDrop">
         <h2 class="text-lg font-semibold">{{ tr('离线处理结果', 'Offline result') }}</h2>
-        <p v-if="!result" class="text-sm text-muted-foreground">{{ crlMode ? tr('拖入 CRL 可解析文件。验签只需再提供签发此 CRL 的一张 CA 证书。', 'Drop a CRL to inspect it. To verify its signature, also provide the single CA certificate that signed it.') : tr('填写材料后运行。生成结果支持 Hex / Base64、头尾、换行与 DER 下载。', 'Enter materials and run. Generated results support Hex / Base64, headers, wrapping and DER downloads.') }}</p>
+        <div v-if="!result && crlMode" data-crl-result-dropzone
+          class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-10 text-center transition-colors"
+          :class="panelDragging ? 'border-primary bg-primary/10' : 'border-muted-foreground/30 bg-muted/15 hover:border-primary/50 hover:bg-muted/30'"
+          @click="crlInput?.openPicker()">
+          <Upload aria-hidden="true" class="pointer-events-none size-8 transition-colors" :class="panelDragging ? 'text-primary' : 'text-muted-foreground'" />
+          <p class="pointer-events-none text-sm font-medium text-foreground break-words">
+            {{ panelDragging ? tr('松开鼠标即可导入并解析文件', 'Drop files here to import and inspect') : tr('拖入 CRL 可解析文件。验签只需再提供签发此 CRL 的一张 CA 证书。', 'Drop a CRL to inspect it. To verify its signature, also provide the single CA certificate that signed it.') }}
+          </p>
+          <p class="pointer-events-none text-xs text-muted-foreground break-words">
+            {{ tr('支持点击选择，或直接拖入 CRL（.crl / .der / .pem）与签发者 CA 证书（.cer / .crt / .pem）', 'Click to browse, or drop CRL (.crl / .der / .pem) and issuer CA certificate (.cer / .crt / .pem) files here') }}
+          </p>
+        </div>
+        <p v-else-if="!result" class="text-sm text-muted-foreground">{{ tr('填写材料后运行。生成结果支持 Hex / Base64、头尾、换行与 DER 下载。', 'Enter materials and run. Generated results support Hex / Base64, headers, wrapping and DER downloads.') }}</p>
         <template v-else>
           <CrlInspectionTable v-if="result.crlInspection" :report="result.crlInspection" :certificate-error="result.details.certificateError as string | undefined" />
           <p v-if="result.valid !== undefined" role="status" class="font-medium" :class="result.valid ? 'text-green-700 dark:text-green-400' : 'text-destructive'">

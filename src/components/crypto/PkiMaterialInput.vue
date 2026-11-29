@@ -4,7 +4,15 @@ import { useI18n } from 'vue-i18n'
 import { fromBER, Integer, OctetString, Sequence } from 'asn1js'
 import { Upload } from 'lucide-vue-next'
 import { decodeMaterial, encodeSm2KeyDer, formatMaterial, type InputEncoding } from '@/utils/crypto/material-format'
-const props = withDefaults(defineProps<{ label: string; header: string; hint?: string; multiple?: boolean; optional?: boolean; fileAccept?: string }>(), { multiple: false, optional: false })
+const props = withDefaults(defineProps<{
+  label: string
+  header: string
+  hint?: string
+  multiple?: boolean
+  optional?: boolean
+  fileAccept?: string
+  multiDrop?: (files: File[]) => void | Promise<void>
+}>(), { multiple: false, optional: false })
 const model = defineModel<string>({ required: true })
 const reading = defineModel<boolean>('reading', { default: false })
 const emit = defineEmits<{ imported: [] }>()
@@ -13,13 +21,15 @@ const tr = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
 const error = ref(''), encoding = ref<InputEncoding>('auto')
 const importedFilename = ref('')
 const dragging = ref(false)
+const fileInput = ref<HTMLInputElement>()
 let importVersion = 0
 watch(model, value => {
   importVersion++
   reading.value = false
+  if (!value) importedFilename.value = ''
   if (value || !props.fileAccept) error.value = ''
 }, { flush: 'sync' })
-onBeforeUnmount(() => { importVersion++; reading.value = false })
+onBeforeUnmount(() => { importVersion++; reading.value = false; dragging.value = false })
 function asPem(bytes: Uint8Array, header = props.header): string {
   if (props.header === 'PRIVATE KEY') {
     if (bytes.length === 32) {
@@ -68,10 +78,43 @@ function read(event: Event) {
   input.value = ''
   return importFiles(files)
 }
+function hasFiles(event: DragEvent) {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files') || !!event.dataTransfer?.files?.length
+}
+function onDragOver(event: DragEvent) {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const zone = event.currentTarget as HTMLElement
+  if (zone.closest('fieldset:disabled')) {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+    dragging.value = false
+    return
+  }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  dragging.value = true
+}
+function onDragLeave(event: DragEvent) {
+  const zone = event.currentTarget as HTMLElement
+  const related = event.relatedTarget as Node | null
+  if (!related || !zone.contains(related)) dragging.value = false
+}
 function drop(event: DragEvent) {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  event.stopPropagation()
   dragging.value = false
   const zone = event.currentTarget as HTMLElement
-  if (!zone.closest('fieldset:disabled')) void importFiles(Array.from(event.dataTransfer?.files ?? []))
+  if (zone.closest('fieldset:disabled')) return
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (!props.multiple && files.length > 1 && props.multiDrop) {
+    void props.multiDrop(files)
+    return
+  }
+  void importFiles(files)
+}
+function openPicker() {
+  if (!fileInput.value?.closest('fieldset:disabled')) fileInput.value?.click()
 }
 async function importFiles(files: File[]) {
   if (!files.length) return
@@ -106,24 +149,34 @@ async function importFiles(files: File[]) {
     }
   }
 }
+defineExpose({ importFiles, openPicker })
 </script>
 <template>
-  <div class="space-y-2 min-w-0">
-    <div v-if="fileAccept" class="mb-4 space-y-2 rounded-md border border-dashed p-3" :class="dragging ? 'border-primary bg-primary/5' : 'border-input'"
-      @dragover.prevent="dragging = true" @dragleave.self="dragging = false" @drop.prevent="drop">
-      <label class="relative flex w-fit cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-muted focus-within:ring-2 focus-within:ring-ring">
-        <Upload aria-hidden="true" class="size-4" />
-        {{ tr('选择 ' + label + ' 文件', 'Choose ' + label + ' file') }}
-        <input type="file" :accept="fileAccept" class="absolute inset-0 h-full w-full cursor-pointer opacity-0" @change="read" />
-      </label>
-      <p class="text-xs text-muted-foreground break-all">{{ reading ? tr('正在读取文件…', 'Reading file…') : importedFilename || tr('可拖入此处', 'Drop a file here') + ' · ' + fileAccept.split(',').join(' · ') }}</p>
-    </div>
+  <div class="space-y-2 min-w-0 rounded-lg transition-colors" :class="!fileAccept && dragging ? 'ring-2 ring-primary/40 bg-primary/5' : ''"
+    @dragenter.capture="onDragOver" @dragover.capture="onDragOver" @dragleave="onDragLeave" @drop.capture="drop">
+    <label v-if="fileAccept"
+      class="group relative mb-3 flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-4 text-center transition-colors focus-within:ring-2 focus-within:ring-ring"
+      :class="dragging ? 'border-primary bg-primary/10' : 'border-muted-foreground/35 bg-muted/20 hover:border-primary/60 hover:bg-muted/40'">
+      <Upload aria-hidden="true" class="pointer-events-none size-5 transition-colors" :class="dragging ? 'text-primary' : 'text-muted-foreground group-hover:text-primary'" />
+      <span class="pointer-events-none text-sm font-medium text-foreground break-words">
+        {{ dragging ? tr('松开鼠标导入 ' + label + ' 文件', 'Drop ' + label + ' file here') : tr('点击选择或拖拽 ' + label + ' 文件到此处', 'Click to choose or drag ' + label + ' file here') }}
+      </span>
+      <span v-if="reading" class="pointer-events-none text-xs text-muted-foreground break-words">{{ tr('正在读取文件…', 'Reading file…') }}</span>
+      <span v-else-if="importedFilename" class="pointer-events-none max-w-full rounded bg-primary/10 px-2 py-0.5 font-mono text-xs text-primary break-all">{{ importedFilename }}</span>
+      <span v-else class="pointer-events-none text-xs text-muted-foreground break-words">{{ tr('支持格式：', 'Formats: ') + fileAccept.split(',').join(' · ') }}</span>
+      <input ref="fileInput" type="file" :accept="fileAccept" :multiple="multiple"
+        :aria-label="tr('选择 ' + label + ' 文件', 'Choose ' + label + ' file')"
+        class="absolute inset-0 h-full w-full cursor-pointer opacity-0" @change="read" />
+    </label>
     <label class="block space-y-2 text-sm font-medium">
       <span>{{ label }} <span v-if="optional" class="font-normal text-muted-foreground">({{ tr('可选', 'optional') }})</span></span>
-      <textarea v-model="model" rows="4" autocomplete="off" spellcheck="false" class="tool-input font-mono text-xs" :placeholder="hint || 'PEM / Base64 / Hex'" @input="error = ''; importedFilename = ''" />
+      <textarea v-model="model" rows="4" autocomplete="off" spellcheck="false" class="tool-input font-mono text-xs transition-colors"
+        :class="dragging ? 'border-primary bg-primary/5' : ''"
+        :placeholder="hint || (fileAccept ? tr('粘贴 PEM / Base64 / Hex，或直接拖入文件', 'Paste PEM / Base64 / Hex, or drop a file here') : tr('PEM / Base64 / Hex（支持拖入文件）', 'PEM / Base64 / Hex (or drop a file)'))"
+        @input="error = ''; importedFilename = ''" />
     </label>
     <div class="flex flex-wrap gap-2 items-center text-xs">
-      <label v-if="!fileAccept" class="cursor-pointer text-primary underline underline-offset-4">{{ tr('从文件导入', 'Import file') }}<input type="file" class="sr-only" :multiple="multiple" :aria-label="tr('导入', 'Import') + ' ' + label" @change="read" /></label>
+      <label v-if="!fileAccept" class="cursor-pointer text-primary underline underline-offset-4">{{ tr('从文件导入', 'Import file') }}<input ref="fileInput" type="file" class="sr-only" :multiple="multiple" :aria-label="tr('导入', 'Import') + ' ' + label" @change="read" /></label>
       <select v-model="encoding" :aria-label="label + ' ' + tr('输入格式', 'input encoding')" class="rounded border bg-background p-1"><option value="auto">{{ tr('自动识别', 'Auto') }}</option><option value="hex">Hex</option><option value="base64">Base64</option><option value="pem">PEM</option></select>
       <button type="button" class="text-primary underline underline-offset-4" @click="normalize">{{ tr('按所选格式转为 PEM', 'Normalize selected format to PEM') }}</button>
     </div>

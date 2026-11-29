@@ -121,6 +121,25 @@ try {
   await main.getByRole('status').filter({ hasText: 'CRL 验证未通过' }).waitFor()
   assert.equal(await table.getByRole('row', { name: /CRL 签名验证/ }).getByRole('cell').first().innerText(), '未通过')
   assert.equal(await table.getByRole('row', { name: /DN 一致性/ }).getByRole('cell').first().innerText(), '通过')
+  const dropFilesOn = (locator, files) => locator.evaluate((target, items) => {
+    const data = new DataTransfer()
+    for (const item of items) data.items.add(new File([Uint8Array.from(item.bytes)], item.filename))
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
+  }, files.map(item => ({ filename: item.filename, bytes: Array.from(item.bytes) })))
+  await main.getByRole('button', { name: '清空材料', exact: true }).click()
+  await dropFilesOn(main.getByRole('textbox', { name: 'CRL', exact: true }), [{ filename: 'textarea-drop.crl', bytes: api.der(crl) }])
+  await table.waitFor()
+  assert.match(await table.getByRole('row', { name: /CRL 签名验证/ }).innerText(), /未验证/)
+  await dropFilesOn(main.getByRole('textbox', { name: '签发者 CA 证书 (可选)', exact: true }), [{ filename: 'textarea-ca.cer', bytes: caBytes }])
+  await main.getByRole('status').filter({ hasText: 'CRL 签名及签发者 DN 验证通过' }).waitFor()
+  await main.getByRole('button', { name: '清空材料', exact: true }).click()
+  await dropFilesOn(main.locator('[data-crl-result-dropzone]'), [
+    { filename: 'bundle-ca.pem', bytes: Buffer.from(api.pem(caBytes, 'CERTIFICATE')) },
+    { filename: 'bundle-issuer.crl', bytes: api.der(crl) },
+  ])
+  await main.getByRole('status').filter({ hasText: 'CRL 签名及签发者 DN 验证通过' }).waitFor()
+  assert.equal(await main.getByText('bundle-issuer.crl', { exact: true }).count(), 1)
+  assert.equal(await main.getByText('bundle-ca.pem', { exact: true }).count(), 1)
   await page.locator('aside a[href="/tools/offline-revocation"]').click()
   assert.equal(await main.getByLabel('操作', { exact: true }).inputValue(), 'request-create')
   await page.setViewportSize({ width: 390, height: 844 })
