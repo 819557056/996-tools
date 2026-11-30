@@ -1,6 +1,11 @@
 import { ASN1 } from '@lapo/asn1js'
 import { ASN1_MAX_BYTES, type Asn1ExportRequest } from './types'
 
+function sanitizePemLabel(label?: string): string {
+  const cleaned = (label || 'ASN1 DATA').toUpperCase().replace(/[^A-Z0-9 #.-]/g, '').trim()
+  return cleaned || 'ASN1 DATA'
+}
+
 /** Always export original bytes; UI previews may have been shortened. */
 export function exportAsn1(request: Asn1ExportRequest): string {
   const { bytes, offset, part, encoding } = request
@@ -25,5 +30,10 @@ export function exportAsn1(request: Asn1ExportRequest): string {
   let binary = ''
   for (let pos = 0; pos < data.length; pos += 8192) binary += String.fromCharCode(...data.subarray(pos, pos + 8192))
   const base64 = btoa(binary)
+  if (encoding === 'pem') {
+    const label = sanitizePemLabel(request.pemLabel)
+    const lines = base64.match(/.{1,64}/g)?.join('\n') || ''
+    return `-----BEGIN ${label}-----\n${lines ? `${lines}\n` : ''}-----END ${label}-----`
+  }
   return encoding === 'base64url' ? base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : base64
 }

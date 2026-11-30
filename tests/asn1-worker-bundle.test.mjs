@@ -39,18 +39,45 @@ test('generic ASN.1 stays generic and preserves exact TLV offsets', () => {
   assert.equal(result.nodes.at(-1).end, result.bytes.length)
 })
 
-test('binary DER, Base64 and multiple PEM blocks produce the same objects', () => {
+test('binary DER, Base64, Base64URL, flexible HEX, and PEM with metadata produce identical objects', () => {
   const bytes = Buffer.from(generic.replaceAll(' ', ''), 'hex')
   const base64 = bytes.toString('base64')
+  const base64url = bytes.toString('base64url')
+  const colonHex = generic.replaceAll(' ', ':')
+  const prefixedHex = generic.split(' ').map(b => `0x${b}`).join(', ')
   const pem = `-----BEGIN ASN1-----\n${base64}\n-----END ASN1-----`
-  for (const input of [{ bytes: new Uint8Array(bytes) }, { text: base64, format: 'base64' }]) {
-    const { result } = decode(input)
+
+  for (const input of [
+    { bytes: new Uint8Array(bytes) },
+    { text: base64, format: 'base64' },
+    { text: base64url, format: 'auto' },
+    { text: colonHex, format: 'auto' },
+    { text: prefixedHex, format: 'auto' },
+  ]) {
+    const { result, error } = decode(input)
+    assert.equal(error, undefined)
     assert.equal(Buffer.from(result.bytes).toString('hex'), bytes.toString('hex'))
     assert.equal(result.roots.length, 1)
   }
-  const { result } = decode({ text: `${pem}\n${pem}` })
+
+  const { result } = decode({ text: `Bag Attributes\n  subject=/CN=demo\n${pem}\n${pem}` })
   assert.equal(result.roots.length, 2)
+  assert.equal(result.objects.length, 2)
+  assert.equal(result.objects[0].pemType, 'ASN1')
+  assert.ok(result.ignoredNote)
   assert.equal(result.nodes[5].offset, bytes.length)
+})
+
+test('GM/T and industry OIDs resolve Chinese names in worker', () => {
+  // SEQUENCE { OID 1.2.156.10197.1.104 (SM4), OID 1.2.156.10197.6.1.4.2.2 (Tax ID) }
+  const sm4AndTaxHex = '30 16 06 08 2A 81 1C CF 55 01 68 00 06 0A 2A 81 1C CF 55 06 01 04 02 02'
+  // Build valid SM4 OID (1.2.156.10197.1.104 -> 2a 81 1c cf 55 01 68) + Tax OID (1.2.156.10197.6.1.4.2.2 -> 2a 81 1c cf 55 06 01 04 02 02)
+  const validHex = '30 15 06 07 2A 81 1C CF 55 01 68 06 0A 2A 81 1C CF 55 06 01 04 02 02'
+  void sm4AndTaxHex
+  const { result, error } = decode({ text: validHex, industry: 'tax' })
+  assert.equal(error, undefined)
+  assert.match(result.nodes[1].oidName, /SM4/)
+  assert.equal(result.nodes[2].oidName, '纳税人识别号')
 })
 
 test('BER indefinite lengths remain inspectable', () => {
@@ -61,20 +88,33 @@ test('BER indefinite lengths remain inspectable', () => {
 })
 
 test('malformed, empty and oversized inputs return actionable errors', () => {
-  for (const text of ['', '30 05 02 01', '-----BEGIN CERTIFICATE-----\nAAAA', '0'.repeat(2 * 1024 * 1024 + 1)]) {
+  for (const text of [
+    '',
+    '30 05 02 01',
+    '-----BEGIN CERTIFICATE-----\nAAAA',
+    `-----BEGIN ASN1-----\nAAAA\n-----END ASN1-----\n-----BEGIN BROKEN-----\nBBBB`,
+    '0'.repeat(2 * 1024 * 1024 + 1),
+  ]) {
     const response = decode({ text })
     assert.equal(response.result, undefined)
     assert.ok(response.error)
   }
 })
 
-function copy(text, offset, part, encoding) {
-  const response = decode({ action: 'export', bytes: new Uint8Array(Buffer.from(text.replaceAll(' ', ''), 'hex')), offset, part, encoding })
+function copy(text, offset, part, encoding, pemLabel) {
+  const response = decode({
+    action: 'export',
+    bytes: new Uint8Array(Buffer.from(text.replaceAll(' ', ''), 'hex')),
+    offset,
+    part,
+    encoding,
+    pemLabel,
+  })
   assert.equal(response.error, undefined)
   return response.text
 }
 
-test('every copy format preserves exact node, tag, length and value bytes', () => {
+test('every copy format preserves exact node, tag, length and value bytes including PEM', () => {
   const expected = { node: '0c0a48656c6c6f2041534e31', tag: '0c', length: '0a', value: '48656c6c6f2041534e31' }
   for (const [part, hex] of Object.entries(expected)) {
     assert.equal(copy(generic, 5, part, 'hex').replaceAll(' ', '').toLowerCase(), hex)
@@ -84,6 +124,8 @@ test('every copy format preserves exact node, tag, length and value bytes', () =
   }
   assert.equal(copy(generic, 5, 'value', 'readable'), 'Hello ASN1')
   assert.match(copy(generic, 0, 'node', 'tree'), /UTF8String @5\+10: Hello ASN1/)
+  const pem = copy(generic, 0, 'node', 'pem', 'PUBLIC KEY')
+  assert.match(pem, /^-----BEGIN PUBLIC KEY-----\n[\s\S]+\n-----END PUBLIC KEY-----$/)
 })
 
 test('copy handles BER terminators, high tag numbers, long lengths and empty values', () => {
