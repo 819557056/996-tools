@@ -1,13 +1,53 @@
 import { ref, computed, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
-import { parseCertificate, parseCertificateFromFile, formatDistinguishedName, type CertificateInfo } from '@/utils/certificateViewer'
+import {
+  parseCertificate,
+  parseCertificateFromFile,
+  formatDistinguishedName,
+  type CertificateInfo,
+  type CertificateExtensionField,
+  type CertificateDnEntry,
+} from '@/utils/certificateViewer'
 import { INDUSTRY_OPTIONS, type IndustryType } from '@/utils/certificateOids'
 
+export type DetailCategory = 'basic' | 'extension' | 'fingerprint'
+export type DetailViewMode = 'parsed' | 'asn1' | 'hex'
+
 export interface DetailItem {
+  id: string
   label: string
+  oid?: string
+  description?: string
+  category: DetailCategory
+  critical?: boolean
   previewValue: string
   fullValue: string
-  critical?: boolean
+  fields?: CertificateExtensionField[]
+  asn1Tree?: string
+  rawHex?: string
+  hexDump?: string
+  byteLength?: number
+}
+
+function formatDnEntriesText(entries: CertificateDnEntry[]): string {
+  return entries
+    .map((entry) => {
+      const key = entry.shortName ? `${entry.shortName} (${entry.oid})` : entry.label !== entry.oid ? `${entry.label} (${entry.oid})` : entry.oid
+      return `${key} = ${entry.value}`
+    })
+    .join('\n')
+}
+
+function buildDnFields(entries: CertificateDnEntry[]): CertificateExtensionField[] {
+  return entries.map((entry) => ({
+    label: entry.shortName
+      ? `${entry.label} [${entry.oid}]`
+      : entry.label !== entry.oid
+        ? `${entry.label} [${entry.oid}]`
+        : entry.oid,
+    value: entry.value,
+    mono: !entry.shortName && entry.label === entry.oid,
+  }))
 }
 
 export function useCertificateViewer() {
@@ -19,27 +59,54 @@ export function useCertificateViewer() {
   const showInput = ref(false)
   const certificateInfo = ref<CertificateInfo | null>(null)
   const errorMessage = ref('')
-  const activeTab = ref('general')
+  const activeTab = ref<'general' | 'details' | 'raw'>('general')
   const fileName = ref('')
-  const selectedDetail = ref<DetailItem | null>(null)
+  const selectedDetailId = ref<string>('')
+  const detailViewMode = ref<DetailViewMode>('parsed')
+  const detailFilter = ref<'all' | 'basic' | 'extension'>('all')
+  const detailSearch = ref('')
   const selectedIndustry = ref<IndustryType>('standard')
 
-  const tabs = [
+  const tabs: Array<{ label: string; value: 'general' | 'details' | 'raw' }> = [
     { label: '常规', value: 'general' },
     { label: '详细信息', value: 'details' },
     { label: '原始数据', value: 'raw' },
   ]
 
-  // Computed properties
-  const isValidCert = computed(() => {
+  // Validity computed
+  const validityStatus = computed<'valid' | 'expired' | 'not-yet-valid' | null>(() => {
     if (!certificateInfo.value) return null
-    const now = new Date()
-    return now >= new Date(certificateInfo.value.validFrom) && now <= new Date(certificateInfo.value.validTo)
+    const now = Date.now()
+    const from = new Date(certificateInfo.value.validFrom).getTime()
+    const to = new Date(certificateInfo.value.validTo).getTime()
+    if (now < from) return 'not-yet-valid'
+    if (now > to) return 'expired'
+    return 'valid'
+  })
+
+  const isValidCert = computed(() => validityStatus.value === 'valid')
+
+  const validityHint = computed(() => {
+    if (!certificateInfo.value || !validityStatus.value) return ''
+    const now = Date.now()
+    const dayMs = 86400000
+    if (validityStatus.value === 'not-yet-valid') {
+      const days = Math.ceil((new Date(certificateInfo.value.validFrom).getTime() - now) / dayMs)
+      return `尚未生效（${days} 天后生效）`
+    }
+    if (validityStatus.value === 'expired') {
+      const days = Math.floor((now - new Date(certificateInfo.value.validTo).getTime()) / dayMs)
+      return days > 0 ? `已过期 ${days} 天` : '已于今日过期'
+    }
+    const days = Math.ceil((new Date(certificateInfo.value.validTo).getTime() - now) / dayMs)
+    return `剩余 ${days} 天`
   })
 
   const isSM2 = computed(() => {
-    return certificateInfo.value?.publicKey.algorithm.includes('SM2') ||
-      certificateInfo.value?.signatureAlgorithm.includes('SM')
+    return Boolean(
+      certificateInfo.value?.publicKey.algorithm.includes('SM2') ||
+        certificateInfo.value?.signatureAlgorithm.includes('SM')
+    )
   })
 
   const detailItems = computed<DetailItem[]>(() => {
@@ -47,59 +114,248 @@ export function useCertificateViewer() {
     const info = certificateInfo.value
     const items: DetailItem[] = []
 
-    // Basic Info
-    items.push({ label: '版本', previewValue: info.version, fullValue: info.version })
-    items.push({ label: '序列号', previewValue: info.serialNumber, fullValue: info.serialNumber })
-    items.push({ label: '签名算法', previewValue: info.signatureAlgorithm, fullValue: info.signatureAlgorithm })
-
-    // Issuer
     items.push({
+      id: 'basic-version',
+      label: '版本',
+      category: 'basic',
+      previewValue: info.version,
+      fullValue: info.version,
+      fields: [{ label: 'X.509 版本', value: info.version }],
+    })
+
+    items.push({
+      id: 'basic-serial',
+      label: '序列号',
+      category: 'basic',
+      previewValue: info.serialNumber,
+      fullValue: info.serialNumber,
+      fields: [{ label: '序列号 (Hex)', value: info.serialNumber, mono: true }],
+    })
+
+    items.push({
+      id: 'basic-sig-alg',
+      label: '签名算法',
+      oid: info.signatureAlgorithmOid || undefined,
+      category: 'basic',
+      previewValue: info.signatureAlgorithm,
+      fullValue: info.signatureAlgorithmOid
+        ? `${info.signatureAlgorithm} (${info.signatureAlgorithmOid})`
+        : info.signatureAlgorithm,
+      fields: [
+        { label: '算法名称', value: info.signatureAlgorithm },
+        ...(info.signatureAlgorithmOid
+          ? [{ label: '算法 OID', value: info.signatureAlgorithmOid, mono: true }]
+          : []),
+      ],
+    })
+
+    items.push({
+      id: 'basic-issuer',
       label: '颁发者',
-      previewValue: formatDistinguishedName(info.issuer),
-      fullValue: JSON.stringify(info.issuer, null, 2)
+      category: 'basic',
+      previewValue: formatDistinguishedName(info.issuer) || '-',
+      fullValue: info.issuerEntries.length
+        ? formatDnEntriesText(info.issuerEntries)
+        : formatDistinguishedName(info.issuer),
+      fields: info.issuerEntries.length ? buildDnFields(info.issuerEntries) : undefined,
     })
 
-    // Validity
-    items.push({ label: '有效期开始', previewValue: formatDate(info.validFrom), fullValue: info.validFrom })
-    items.push({ label: '有效期结束', previewValue: formatDate(info.validTo), fullValue: info.validTo })
-
-    // Subject
     items.push({
+      id: 'basic-valid-from',
+      label: '有效期开始',
+      category: 'basic',
+      previewValue: formatDate(info.validFrom),
+      fullValue: `${formatDate(info.validFrom)}\nISO (UTC): ${info.validFrom}`,
+      fields: [
+        { label: '本地时间', value: formatDate(info.validFrom) },
+        { label: 'UTC (ISO 8601)', value: info.validFrom, mono: true },
+      ],
+    })
+
+    items.push({
+      id: 'basic-valid-to',
+      label: '有效期结束',
+      category: 'basic',
+      previewValue: formatDate(info.validTo),
+      fullValue: `${formatDate(info.validTo)}\nISO (UTC): ${info.validTo}`,
+      fields: [
+        { label: '本地时间', value: formatDate(info.validTo) },
+        { label: 'UTC (ISO 8601)', value: info.validTo, mono: true },
+      ],
+    })
+
+    items.push({
+      id: 'basic-subject',
       label: '使用者',
-      previewValue: formatDistinguishedName(info.subject),
-      fullValue: JSON.stringify(info.subject, null, 2)
+      category: 'basic',
+      previewValue: formatDistinguishedName(info.subject) || '-',
+      fullValue: info.subjectEntries.length
+        ? formatDnEntriesText(info.subjectEntries)
+        : formatDistinguishedName(info.subject),
+      fields: info.subjectEntries.length ? buildDnFields(info.subjectEntries) : undefined,
     })
 
-    // Public Key
+    const pubFields: CertificateExtensionField[] = [
+      { label: '公钥算法', value: info.publicKey.algorithm },
+      ...(info.publicKey.algorithmOid ? [{ label: '算法 OID', value: info.publicKey.algorithmOid, mono: true }] : []),
+      { label: '密钥长度', value: info.publicKey.size },
+      ...(info.publicKey.curve ? [{ label: '椭圆曲线', value: info.publicKey.curve }] : []),
+      ...(info.publicKey.curveOid ? [{ label: '曲线 OID', value: info.publicKey.curveOid, mono: true }] : []),
+      ...(info.publicKey.exponent ? [{ label: '公钥指数 (Exponent)', value: info.publicKey.exponent, mono: true }] : []),
+      ...(info.publicKey.modulus ? [{ label: '模数 (Modulus)', value: info.publicKey.modulus, mono: true }] : []),
+      ...(info.publicKey.publicKey ? [{ label: '公钥数据 (Hex)', value: info.publicKey.publicKey, mono: true }] : []),
+    ]
+
+    const pubFullLines = pubFields.map((f) => `${f.label}: ${f.value}`).join('\n')
+
     items.push({
+      id: 'basic-public-key',
       label: '公钥',
+      oid: info.publicKey.algorithmOid,
+      category: 'basic',
       previewValue: `${info.publicKey.algorithm} (${info.publicKey.size})`,
-      fullValue: JSON.stringify(info.publicKey, null, 2)
+      fullValue: pubFullLines,
+      fields: pubFields,
+      rawHex: info.publicKey.modulus || info.publicKey.publicKey,
     })
 
     // Extensions
-    if (info.extensions) {
-      info.extensions.forEach(ext => {
-        items.push({
-          label: ext.name,
-          previewValue: ext.value.replace(/\n/g, ' ').substring(0, 50) + (ext.value.length > 50 ? '...' : ''),
-          fullValue: ext.value,
-          critical: ext.critical
-        })
+    info.extensions.forEach((ext, index) => {
+      items.push({
+        id: `ext-${index}-${ext.oid}`,
+        label: ext.name,
+        oid: ext.oid,
+        description: ext.description,
+        category: 'extension',
+        critical: ext.critical,
+        previewValue: ext.summary || ext.value.replace(/\s+/g, ' ').slice(0, 80),
+        fullValue: ext.value,
+        fields: ext.fields,
+        asn1Tree: ext.asn1Tree,
+        rawHex: ext.rawHex,
+        hexDump: ext.hexDump,
+        byteLength: ext.byteLength,
+      })
+    })
+
+    if (info.signatureHex) {
+      items.push({
+        id: 'basic-signature-value',
+        label: '签名值',
+        category: 'basic',
+        previewValue: info.signatureHex.slice(0, 64) + (info.signatureHex.length > 64 ? '...' : ''),
+        fullValue: info.signatureHex,
+        fields: [{ label: '签名值 (Hex)', value: info.signatureHex, mono: true }],
+        rawHex: info.signatureHex,
       })
     }
 
     // Fingerprints
-    items.push({ label: '指纹 (SHA1)', previewValue: info.fingerprints.sha1, fullValue: info.fingerprints.sha1 })
-    items.push({ label: '指纹 (SHA256)', previewValue: info.fingerprints.sha256, fullValue: info.fingerprints.sha256 })
+    items.push({
+      id: 'fp-sha256',
+      label: '指纹 (SHA-256)',
+      category: 'fingerprint',
+      previewValue: info.fingerprints.sha256,
+      fullValue: info.fingerprints.sha256,
+      fields: [{ label: 'SHA-256', value: info.fingerprints.sha256, mono: true }],
+      rawHex: info.fingerprints.sha256,
+    })
+
+    items.push({
+      id: 'fp-sha1',
+      label: '指纹 (SHA-1)',
+      category: 'fingerprint',
+      previewValue: info.fingerprints.sha1,
+      fullValue: info.fingerprints.sha1,
+      fields: [{ label: 'SHA-1', value: info.fingerprints.sha1, mono: true }],
+      rawHex: info.fingerprints.sha1,
+    })
+
+    items.push({
+      id: 'fp-md5',
+      label: '指纹 (MD5)',
+      category: 'fingerprint',
+      previewValue: info.fingerprints.md5,
+      fullValue: info.fingerprints.md5,
+      fields: [{ label: 'MD5', value: info.fingerprints.md5, mono: true }],
+      rawHex: info.fingerprints.md5,
+    })
 
     return items
   })
 
-  // Watchers
-  watch(activeTab, (newVal) => {
-    if (newVal === 'details' && detailItems.value.length > 0 && !selectedDetail.value) {
-      selectedDetail.value = detailItems.value[0]
+  const extensionCount = computed(() =>
+    detailItems.value.filter((item) => item.category === 'extension').length
+  )
+
+  const filteredDetailItems = computed(() => {
+    const keyword = detailSearch.value.trim().toLowerCase()
+    return detailItems.value.filter((item) => {
+      if (detailFilter.value === 'basic' && item.category === 'extension') return false
+      if (detailFilter.value === 'extension' && item.category !== 'extension') return false
+      if (!keyword) return true
+      const haystack = [item.label, item.oid || '', item.description || '', item.previewValue, item.fullValue]
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(keyword)
+    })
+  })
+
+  const selectedDetail = computed<DetailItem | null>(() => {
+    const list = filteredDetailItems.value
+    if (!list.length) return null
+    return list.find((item) => item.id === selectedDetailId.value) || list[0]
+  })
+
+  const activeDetailCopyContent = computed(() => {
+    const item = selectedDetail.value
+    if (!item) return ''
+    if (detailViewMode.value === 'asn1' && item.asn1Tree) return item.asn1Tree
+    if (detailViewMode.value === 'hex') return item.hexDump || item.rawHex || item.fullValue
+    return item.fullValue
+  })
+
+  const quickHighlights = computed(() => {
+    if (!certificateInfo.value) return []
+    const targets = ['2.5.29.17', '2.5.29.15', '2.5.29.37', '2.5.29.19']
+    return targets
+      .map((oid) => certificateInfo.value?.extensions.find((ext) => ext.oid === oid))
+      .filter((ext): ext is NonNullable<typeof ext> => Boolean(ext))
+  })
+
+  function selectDetail(item: DetailItem) {
+    selectedDetailId.value = item.id
+  }
+
+  // Ensure detailViewMode stays valid when switching items
+  watch(selectedDetail, (item) => {
+    if (!item) return
+    if (detailViewMode.value === 'asn1' && !item.asn1Tree) {
+      detailViewMode.value = 'parsed'
+    } else if (detailViewMode.value === 'hex' && !item.rawHex && !item.hexDump) {
+      detailViewMode.value = 'parsed'
+    }
+  })
+
+  // Auto-select first item when certificate changes
+  watch(detailItems, (items) => {
+    if (!items.length) {
+      selectedDetailId.value = ''
+      return
+    }
+    if (!items.some((i) => i.id === selectedDetailId.value)) {
+      selectedDetailId.value = items[0].id
+      detailViewMode.value = 'parsed'
+    }
+  })
+
+  // Live re-parse when switching industry template
+  watch(selectedIndustry, (industry) => {
+    if (!certificateInfo.value?.raw.pem) return
+    try {
+      certificateInfo.value = parseCertificate(certificateInfo.value.raw.pem, industry)
+    } catch {
+      // Keep current parsed certificate if re-parse fails
     }
   })
 
@@ -118,10 +374,9 @@ export function useCertificateViewer() {
     }
   }
 
-
-
   const handleFileUpload = async (file: File) => {
     if (!file) return
+    errorMessage.value = ''
     fileName.value = file.name
     try {
       certificateInfo.value = await parseCertificateFromFile(file, selectedIndustry.value)
@@ -129,6 +384,7 @@ export function useCertificateViewer() {
       toast({ title: '文件解析成功', variant: 'success' })
     } catch (e: any) {
       errorMessage.value = e.message
+      toast({ title: '解析失败', description: e.message, variant: 'error' })
     }
   }
 
@@ -137,6 +393,10 @@ export function useCertificateViewer() {
     certificateInfo.value = null
     fileName.value = ''
     errorMessage.value = ''
+    selectedDetailId.value = ''
+    detailSearch.value = ''
+    detailFilter.value = 'all'
+    detailViewMode.value = 'parsed'
     showInput.value = true
   }
 
@@ -147,8 +407,12 @@ export function useCertificateViewer() {
 
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleString('zh-CN', {
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit'
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
     })
   }
 
@@ -161,17 +425,27 @@ export function useCertificateViewer() {
     activeTab,
     fileName,
     selectedDetail,
+    selectedDetailId,
+    detailViewMode,
+    detailFilter,
+    detailSearch,
     tabs,
+    validityStatus,
+    validityHint,
     isValidCert,
     isSM2,
     detailItems,
+    filteredDetailItems,
+    extensionCount,
+    activeDetailCopyContent,
+    quickHighlights,
+    selectDetail,
     parseCert,
     handleFileUpload,
     clearAll,
     copyText,
     formatDate,
     selectedIndustry,
-    industryOptions: INDUSTRY_OPTIONS
+    industryOptions: INDUSTRY_OPTIONS,
   }
 }
-

@@ -1,28 +1,65 @@
+import * as asn1js from 'asn1js';
 import * as forge from 'node-forge';
-import { DN_OID_SHORT_NAMES, STANDARD_OID_NAMES, INDUSTRY_OID_MAPS, type IndustryType } from './certificateOids';
+import {
+  DN_OID_SHORT_NAMES,
+  INDUSTRY_OID_MAPS,
+  getOidMetadata,
+  type IndustryType,
+} from './certificateOids';
+
+export interface CertificateDnEntry {
+  oid: string;
+  shortName?: string;
+  label: string;
+  value: string;
+  rawHex: string;
+}
+
+export interface CertificateExtensionField {
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+export interface CertificateExtension {
+  oid: string;
+  name: string;
+  description?: string;
+  critical: boolean;
+  source?: 'extension' | 'subject' | 'issuer';
+  value: string;
+  summary: string;
+  fields?: CertificateExtensionField[];
+  asn1Tree?: string;
+  rawHex?: string;
+  hexDump?: string;
+  byteLength?: number;
+}
 
 export interface CertificateInfo {
   version: string;
   serialNumber: string;
   signatureAlgorithm: string;
+  signatureAlgorithmOid: string;
   issuer: Record<string, string>;
+  issuerEntries: CertificateDnEntry[];
   subject: Record<string, string>;
+  subjectEntries: CertificateDnEntry[];
   validFrom: string;
   validTo: string;
   publicKey: {
     algorithm: string;
+    algorithmOid?: string;
     size: string;
     exponent?: string;
     modulus?: string;
     curve?: string;
-    publicKey?: string;  // 用于 SM2 等椭圆曲线公钥
-    [key: string]: any;  // 允许其他字段
+    curveOid?: string;
+    publicKey?: string;
+    [key: string]: any;
   };
-  extensions: Array<{
-    name: string;
-    critical: boolean;
-    value: string;
-  }>;
+  extensions: CertificateExtension[];
+  signatureHex?: string;
   fingerprints: {
     sha1: string;
     sha256: string;
@@ -34,354 +71,1536 @@ export interface CertificateInfo {
   };
 }
 
-// OID 映射逻辑：优先使用行业映射，如果未找到则使用标准映射
-function getOidName(oid: string, industry: IndustryType = 'standard'): string {
-  const industryMap = INDUSTRY_OID_MAPS[industry];
-  if (industryMap && industryMap[oid]) {
-    return industryMap[oid];
-  }
-  return STANDARD_OID_NAMES[oid] || oid;
+const MAX_ASN1_DEPTH = 14;
+const MAX_ASN1_NODES = 240;
+
+const UNIVERSAL_TAG_NAMES: Record<number, string> = {
+  1: 'BOOLEAN',
+  2: 'INTEGER',
+  3: 'BIT STRING',
+  4: 'OCTET STRING',
+  5: 'NULL',
+  6: 'OBJECT IDENTIFIER',
+  10: 'ENUMERATED',
+  12: 'UTF8String',
+  16: 'SEQUENCE',
+  17: 'SET',
+  18: 'NumericString',
+  19: 'PrintableString',
+  20: 'TeletexString',
+  21: 'VideotexString',
+  22: 'IA5String',
+  23: 'UTCTime',
+  24: 'GeneralizedTime',
+  25: 'GraphicString',
+  26: 'VisibleString',
+  27: 'GeneralString',
+  28: 'UniversalString',
+  30: 'BMPString',
+};
+
+const CURVE_INFO: Record<string, { name: string; size: string }> = {
+  '1.2.840.10045.3.1.7': { name: 'P-256 (secp256r1)', size: '256 位' },
+  '1.3.132.0.10': { name: 'secp256k1', size: '256 位' },
+  '1.3.132.0.34': { name: 'P-384 (secp384r1)', size: '384 位' },
+  '1.3.132.0.35': { name: 'P-521 (secp521r1)', size: '521 位' },
+  '1.2.156.10197.1.301': { name: 'SM2 (sm2p256v1)', size: '256 位' },
+};
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-// 解析输入的证书（支持多种格式）
-export function parseCertificate(input: string, industry: IndustryType = 'standard'): CertificateInfo {
-  let der: string;
-  let asn1: forge.asn1.Asn1;
-
-  try {
-    // 尝试 PEM 格式
-    if (input.includes('-----BEGIN CERTIFICATE-----')) {
-      const base64 = input
-        .replace(/-----BEGIN CERTIFICATE-----/g, '')
-        .replace(/-----END CERTIFICATE-----/g, '')
-        .replace(/\s/g, '');
-      der = forge.util.decode64(base64);
-    }
-    // 尝试 Base64 格式（无 PEM 头尾）
-    else if (/^[A-Za-z0-9+/=\s]+$/.test(input.trim())) {
-      const base64 = input.replace(/\s/g, '');
-      der = forge.util.decode64(base64);
-    }
-    // 尝试 HEX 格式
-    else if (/^[0-9A-Fa-f\s]+$/.test(input.trim())) {
-      const hex = input.replace(/\s/g, '');
-      der = forge.util.hexToBytes(hex);
-    } else {
-      throw new Error('无法识别的证书格式。请输入 PEM、Base64 或 HEX 格式的证书');
-    }
-
-    asn1 = forge.asn1.fromDer(der);
-
-    // 尝试使用 forge 解析
-    let cert: forge.pki.Certificate | null = null;
-    try {
-      cert = forge.pki.certificateFromAsn1(asn1);
-      return extractCertificateInfo(cert, asn1, industry);
-    } catch (forgeError: any) {
-      // 如果 forge 解析失败（例如国密证书），使用自定义解析
-      if (forgeError.message?.includes('Cannot read public key') ||
-        forgeError.message?.includes('OID is not RSA')) {
-        return extractCertificateInfoFromAsn1(asn1, der, industry);
-      }
-      throw forgeError;
-    }
-  } catch (error: any) {
-    throw new Error(`证书解析失败: ${error.message}`);
+function bytesToBinaryString(bytes: Uint8Array): string {
+  let result = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    result += String.fromCharCode(...chunk);
   }
-}
-
-// 从文件解析证书
-// 兼容：PEM / Base64 / HEX 文本证书，以及二进制 DER 证书（无论后缀是 .der 还是 .cer/.crt 等）
-export async function parseCertificateFromFile(file: File, industry: IndustryType = 'standard'): Promise<CertificateInfo> {
-  try {
-    // 优先按文本读取，便于处理 PEM / Base64 / HEX / 文本 DER（极少见）
-    const text = await file.text();
-
-    // 如果内容看起来像二进制（包含较多不可打印字符），则按二进制 DER 处理
-    if (isBinaryContent(text)) {
-      const arrayBuffer = await file.arrayBuffer();
-      const base64 = arrayBufferToBase64(arrayBuffer);
-      return parseCertificate(base64, industry);
-    }
-
-    // 否则当作普通文本输入，交给 parseCertificate 识别 PEM / Base64 / HEX
-    return parseCertificate(text, industry);
-  } catch (error: any) {
-    // 如果按文本读取或解析失败，再尝试纯二进制方式，作为兜底
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const base64 = arrayBufferToBase64(arrayBuffer);
-      return parseCertificate(base64, industry);
-    } catch (binaryError: any) {
-      throw new Error(`证书文件解析失败: ${binaryError.message}`);
-    }
-  }
-}
-
-// 简单判断内容是否为“二进制”为主（参考 certificate-encoding-converter 的实现）
-function isBinaryContent(text: string): boolean {
-  if (!text) return false;
-  let nonPrintableCount = 0;
-
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    // 排除常见的控制字符：\t \n \r
-    if (code < 32 && code !== 9 && code !== 10 && code !== 13) {
-      nonPrintableCount++;
-    }
-  }
-
-  return nonPrintableCount > text.length * 0.1;
-}
-
-// ArrayBuffer 转 Base64（与 certificate-encoding-converter 中逻辑一致）
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-// 从 ASN.1 直接提取证书信息（用于国密等不被 forge 完全支持的证书）
-function extractCertificateInfoFromAsn1(asn1: forge.asn1.Asn1, der: string, industry: IndustryType): CertificateInfo {
-  try {
-    // TBSCertificate 在第一个 SEQUENCE 中
-    const tbsCertificate = (asn1 as any).value[0];
-    const extensions: CertificateInfo['extensions'] = [];
-
-    // 版本（可选，默认为 v1）
-    let version = 0;
-    let currentIndex = 0;
-    if (tbsCertificate.value[0].tagClass === forge.asn1.Class.CONTEXT_SPECIFIC) {
-      version = tbsCertificate.value[0].value[0].value.charCodeAt(0);
-      currentIndex = 1;
-    }
-
-    // 序列号
-    const serialNumber = forge.util.bytesToHex(tbsCertificate.value[currentIndex].value).toUpperCase();
-    currentIndex++;
-
-    // 签名算法
-    const signatureAlg = tbsCertificate.value[currentIndex];
-    const signatureOid = forge.asn1.derToOid(signatureAlg.value[0].value);
-    const signatureAlgorithm = getOidName(signatureOid, industry);
-    currentIndex++;
-
-    // 颁发者
-    const issuerAsn1 = tbsCertificate.value[currentIndex];
-    const issuer = parseDistinguishedNameFromAsn1(issuerAsn1, industry, (name, value) => {
-      extensions.push({ name, critical: false, value });
-    });
-    currentIndex++;
-
-    // 有效期
-    const validity = tbsCertificate.value[currentIndex];
-    const validFrom = parseAsn1Time(validity.value[0]).toISOString();
-    const validTo = parseAsn1Time(validity.value[1]).toISOString();
-    currentIndex++;
-
-    // 使用者
-    const subjectAsn1 = tbsCertificate.value[currentIndex];
-    const subject = parseDistinguishedNameFromAsn1(subjectAsn1, industry, (name, value) => {
-      extensions.push({ name, critical: false, value });
-    });
-    currentIndex++;
-
-    // 公钥信息
-    const publicKeyInfo = tbsCertificate.value[currentIndex];
-    const publicKey = parsePublicKeyFromAsn1(publicKeyInfo, industry);
-    currentIndex++;
-
-    // 扩展（可选）
-    // extensions 已在函数开头初始化
-    if (currentIndex < tbsCertificate.value.length) {
-      const extField = tbsCertificate.value[currentIndex];
-      if (extField.tagClass === forge.asn1.Class.CONTEXT_SPECIFIC && extField.type === 3) {
-        const extsSeq = extField.value[0];
-        if (extsSeq.value) {
-          for (const ext of extsSeq.value) {
-            try {
-              const extOid = forge.asn1.derToOid(ext.value[0].value);
-              const extName = getExtensionName(extOid, industry);
-              const critical = ext.value.length > 2 && ext.value[1].value[0] === 0xff;
-              const valueIndex = critical ? 2 : 1;
-
-              // 解析扩展值
-              const extValueOctetString = ext.value[valueIndex];
-              const extValue = parseExtensionValue(extOid, extName, extValueOctetString, industry);
-
-              extensions.push({
-                name: extName,
-                critical,
-                value: extValue,
-              });
-            } catch (e) {
-              // 忽略无法解析的扩展
-            }
-          }
-        }
-      }
-    }
-
-    // 计算指纹
-    const fingerprints = calculateFingerprintsFromDer(der);
-
-    // 生成 PEM
-    const pem = `-----BEGIN CERTIFICATE-----\n${forge.util.encode64(der).match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----`;
-    const derHex = forge.util.bytesToHex(der).toUpperCase();
-
-    return {
-      version: `V${version + 1}`,
-      serialNumber,
-      signatureAlgorithm,
-      issuer,
-      subject,
-      validFrom,
-      validTo,
-      publicKey,
-      extensions,
-      fingerprints,
-      raw: {
-        pem,
-        der: derHex,
-      },
-    };
-  } catch (error: any) {
-    throw new Error(`ASN.1 解析失败: ${error.message}`);
-  }
-}
-
-// 从 ASN.1 解析 Distinguished Name
-function parseDistinguishedNameFromAsn1(
-  dnAsn1: forge.asn1.Asn1,
-  industry: IndustryType,
-  onIndustryOid?: (name: string, value: string) => void
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  try {
-    for (const rdn of (dnAsn1 as any).value) {
-      for (const atv of rdn.value) {
-        const oid = forge.asn1.derToOid(atv.value[0].value);
-        let value = atv.value[1].value;
-
-        // 尝试将字节字符串解码为 UTF-8
-        try {
-          // 检测是否包含 UTF-8 多字节字符（首字节 >= 0xC0）
-          let hasMultibyte = false;
-          for (let i = 0; i < value.length; i++) {
-            if (value.charCodeAt(i) >= 192) {
-              hasMultibyte = true;
-              break;
-            }
-          }
-
-          if (hasMultibyte) {
-            // 将字符串转换为 UTF-8 字节数组
-            const bytes = new Uint8Array(value.length);
-            for (let i = 0; i < value.length; i++) {
-              bytes[i] = value.charCodeAt(i);
-            }
-            // 使用 TextDecoder 解码 UTF-8
-            const decoder = new TextDecoder('utf-8');
-            value = decoder.decode(bytes);
-          }
-        } catch (decodeError) {
-          // 如果解码失败，保持原值
-        }
-
-        let name = DN_OID_SHORT_NAMES[oid];
-        if (!name) {
-          name = getOidName(oid, industry);
-        }
-        result[name] = value;
-
-        // 如果是行业特定的 OID，触发回调
-        if (onIndustryOid && INDUSTRY_OID_MAPS[industry]?.[oid]) {
-          onIndustryOid(name, value);
-        }
-      }
-    }
-  } catch (e) {
-    // 忽略错误
-  }
-
   return result;
 }
 
-// 解析 ASN.1 时间
-function parseAsn1Time(timeAsn1: forge.asn1.Asn1): Date {
-  const timeStr = (timeAsn1 as any).value;
-
-  // UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ)
-  if (timeStr.length === 13) {
-    // UTCTime
-    const year = parseInt(timeStr.substring(0, 2), 10);
-    const fullYear = year >= 50 ? 1900 + year : 2000 + year;
-    const month = parseInt(timeStr.substring(2, 4), 10) - 1;
-    const day = parseInt(timeStr.substring(4, 6), 10);
-    const hour = parseInt(timeStr.substring(6, 8), 10);
-    const minute = parseInt(timeStr.substring(8, 10), 10);
-    const second = parseInt(timeStr.substring(10, 12), 10);
-    return new Date(Date.UTC(fullYear, month, day, hour, minute, second));
-  } else if (timeStr.length === 15) {
-    // GeneralizedTime
-    const year = parseInt(timeStr.substring(0, 4), 10);
-    const month = parseInt(timeStr.substring(4, 6), 10) - 1;
-    const day = parseInt(timeStr.substring(6, 8), 10);
-    const hour = parseInt(timeStr.substring(8, 10), 10);
-    const minute = parseInt(timeStr.substring(10, 12), 10);
-    const second = parseInt(timeStr.substring(12, 14), 10);
-    return new Date(Date.UTC(year, month, day, hour, minute, second));
-  }
-
-  return new Date();
+function bytesToBase64(bytes: Uint8Array): string {
+  return btoa(bytesToBinaryString(bytes));
 }
 
-// 从 ASN.1 解析公钥信息
-function parsePublicKeyFromAsn1(publicKeyInfoAsn1: forge.asn1.Asn1, industry: IndustryType): CertificateInfo['publicKey'] {
+function base64ToBytes(base64: string): Uint8Array {
+  const clean = base64.replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.replace(/^0x/i, '').replace(/[\s:-]/g, '');
+  if (!clean || clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) {
+    throw new Error('无效的 HEX 十六进制数据');
+  }
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function bytesToHexCompact(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+function formatHexBytes(bytes: Uint8Array, sep = ' '): string {
+  if (!bytes.length) return '';
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0').toUpperCase()).join(sep);
+}
+
+export function formatHexDump(bytes: Uint8Array, bytesPerLine = 16): string {
+  if (!bytes.length) return '';
+  const lines: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += bytesPerLine) {
+    const slice = bytes.subarray(offset, offset + bytesPerLine);
+    const addr = offset.toString(16).padStart(4, '0').toUpperCase();
+    const hexParts: string[] = [];
+    let ascii = '';
+    for (let i = 0; i < bytesPerLine; i++) {
+      if (i < slice.length) {
+        const b = slice[i];
+        hexParts.push(b.toString(16).padStart(2, '0').toUpperCase());
+        ascii += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        hexParts.push('  ');
+      }
+    }
+    const left = hexParts.slice(0, 8).join(' ');
+    const right = hexParts.slice(8).join(' ');
+    lines.push(`${addr}  ${left}  ${right}  |${ascii}|`);
+  }
+  return lines.join('\n');
+}
+
+function getValueHexBytes(block: asn1js.BaseBlock): Uint8Array {
+  const vb = block.valueBlock as any;
+  if (vb?.valueHexView instanceof Uint8Array) {
+    return vb.valueHexView;
+  }
+  if (vb?.valueHex instanceof ArrayBuffer) {
+    return new Uint8Array(vb.valueHex);
+  }
+  if (block.valueBeforeDecodeView instanceof Uint8Array) {
+    return block.valueBeforeDecodeView;
+  }
+  return new Uint8Array(0);
+}
+
+function getChildren(block: asn1js.BaseBlock): asn1js.BaseBlock[] {
+  const vb = block.valueBlock as any;
+  if (Array.isArray(vb?.value)) {
+    return vb.value as asn1js.BaseBlock[];
+  }
+  return [];
+}
+
+function decodeStrictDer(bytes: Uint8Array): asn1js.BaseBlock | null {
+  if (!bytes.length) return null;
   try {
-    const algorithm = (publicKeyInfoAsn1 as any).value[0];
-    const oid = forge.asn1.derToOid(algorithm.value[0].value);
-    const algorithmName = getOidName(oid, industry);
+    const parsed = asn1js.fromBER(toArrayBuffer(bytes));
+    if (parsed.offset !== bytes.length || parsed.result.error) {
+      return null;
+    }
+    return parsed.result;
+  } catch {
+    return null;
+  }
+}
 
-    const publicKeyBits = (publicKeyInfoAsn1 as any).value[1];
-    const publicKeyBytes = publicKeyBits.value;
+function decodeImplicitUniversal(tag: number, raw: Uint8Array): asn1js.BaseBlock | null {
+  const len = raw.length;
+  const lenBytes: number[] = [];
+  if (len < 0x80) {
+    lenBytes.push(len);
+  } else {
+    const octets: number[] = [];
+    let n = len;
+    while (n > 0) {
+      octets.unshift(n & 0xff);
+      n >>= 8;
+    }
+    lenBytes.push(0x80 | octets.length, ...octets);
+  }
+  const wrapped = new Uint8Array(1 + lenBytes.length + len);
+  wrapped[0] = tag;
+  wrapped.set(lenBytes, 1);
+  wrapped.set(raw, 1 + lenBytes.length);
+  return decodeStrictDer(wrapped);
+}
 
-    let size = 'Unknown';
-    let keyDetails: any = {};
+function isReadableText(str: string, strictRaw = false): boolean {
+  if (!str) return false;
+  const trimmed = str.trim();
+  if (!trimmed) return false;
 
-    // 尝试解析公钥详情
+  let printableChars = 0;
+  let meaningfulChars = 0;
+
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code === 0xfffd) return false;
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return false;
+    if (code >= 0x7f && code <= 0x9f) return false;
+
+    printableChars++;
+    if (
+      (code >= 0x30 && code <= 0x39) ||
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) ||
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      '._-:/@=+(), '.includes(str[i])
+    ) {
+      meaningfulChars++;
+    }
+  }
+
+  if (printableChars === 0) return false;
+  if (strictRaw) {
+    if (trimmed.length < 2) return false;
+    return meaningfulChars / printableChars >= 0.8;
+  }
+  return true;
+}
+
+function tryDecodeReadableText(bytes: Uint8Array, strictRaw = false): string | null {
+  if (!bytes.length) return null;
+
+  try {
+    const utf8 = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (isReadableText(utf8, strictRaw)) {
+      return utf8;
+    }
+  } catch {
+    // Fallback to GBK below
+  }
+
+  try {
+    const gbk = new TextDecoder('gbk', { fatal: true }).decode(bytes);
+    if (isReadableText(gbk, true) && /[\u4e00-\u9fff]/.test(gbk)) {
+      return gbk;
+    }
+  } catch {
+    // Ignore unsupported GBK or invalid bytes
+  }
+
+  return null;
+}
+
+function decodeUniversalString(bytes: Uint8Array): string {
+  const codePoints: number[] = [];
+  for (let i = 0; i + 3 < bytes.length; i += 4) {
+    const cp =
+      ((bytes[i] << 24) >>> 0) |
+      (bytes[i + 1] << 16) |
+      (bytes[i + 2] << 8) |
+      bytes[i + 3];
+    if (cp <= 0x10ffff) codePoints.push(cp);
+  }
+  return String.fromCodePoint(...codePoints);
+}
+
+function decodeAsn1StringBlock(block: asn1js.BaseBlock): string | null {
+  const tagClass = block.idBlock.tagClass;
+  const tagNumber = block.idBlock.tagNumber;
+  if (tagClass !== 1) return null;
+
+  const bytes = getValueHexBytes(block);
+
+  if (tagNumber === 12) {
     try {
-      if (oid === '1.2.156.10197.1.301') {
-        // SM2 公钥
-        size = '256 位';
-        keyDetails.curve = 'SM2';
-        // SM2 公钥是 64 字节的未压缩点（04 + X + Y）
-        if (publicKeyBytes.length >= 65) {
-          keyDetails.publicKey = formatHex(publicKeyBytes);
-        }
-      } else if (oid === '1.2.840.10045.2.1') {
-        // EC 公钥
-        const curveOid = algorithm.value.length > 1 ? forge.asn1.derToOid(algorithm.value[1].value) : '';
-        keyDetails.curve = getCurveName(curveOid);
-        size = getCurveSize(curveOid);
-        // 解析公钥数据
-        if (publicKeyBytes.length > 0) {
-          keyDetails.publicKey = formatHex(publicKeyBytes);
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch {
+      return (block.valueBlock as any).value ?? '';
+    }
+  }
+  if (tagNumber === 30) {
+    try {
+      return new TextDecoder('utf-16be').decode(bytes);
+    } catch {
+      return (block.valueBlock as any).value ?? '';
+    }
+  }
+  if (tagNumber === 28) {
+    try {
+      return decodeUniversalString(bytes);
+    } catch {
+      return (block.valueBlock as any).value ?? '';
+    }
+  }
+  if (
+    tagNumber === 18 ||
+    tagNumber === 19 ||
+    tagNumber === 20 ||
+    tagNumber === 21 ||
+    tagNumber === 22 ||
+    tagNumber === 25 ||
+    tagNumber === 26 ||
+    tagNumber === 27
+  ) {
+    if (tagNumber === 20) {
+      // TeletexString / T61String in CAs often carries UTF-8 or GBK bytes
+      const decoded = tryDecodeReadableText(bytes, false);
+      if (decoded !== null) return decoded;
+    }
+    const val = (block.valueBlock as any).value;
+    if (typeof val === 'string') {
+      const utf8 = tryDecodeReadableText(bytes, false);
+      return utf8 ?? val;
+    }
+    return new TextDecoder('latin1').decode(bytes);
+  }
+  return null;
+}
+
+function parseAsn1TimeBlock(block: asn1js.BaseBlock): Date {
+  if (block instanceof asn1js.UTCTime || block instanceof asn1js.GeneralizedTime) {
+    const d = block.toDate();
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+
+  const raw = new TextDecoder('ascii').decode(getValueHexBytes(block)).trim();
+  const utcMatch = raw.match(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?Z?$/);
+  if (utcMatch) {
+    const yy = parseInt(utcMatch[1], 10);
+    const fullYear = yy >= 50 ? 1900 + yy : 2000 + yy;
+    return new Date(
+      Date.UTC(
+        fullYear,
+        parseInt(utcMatch[2], 10) - 1,
+        parseInt(utcMatch[3], 10),
+        parseInt(utcMatch[4], 10),
+        parseInt(utcMatch[5], 10),
+        parseInt(utcMatch[6] || '0', 10)
+      )
+    );
+  }
+
+  const genMatch = raw.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(\.\d+)?Z?$/);
+  if (genMatch) {
+    return new Date(
+      Date.UTC(
+        parseInt(genMatch[1], 10),
+        parseInt(genMatch[2], 10) - 1,
+        parseInt(genMatch[3], 10),
+        parseInt(genMatch[4], 10),
+        parseInt(genMatch[5], 10),
+        parseInt(genMatch[6] || '0', 10)
+      )
+    );
+  }
+
+  return new Date(0);
+}
+
+function formatIsoTime(date: Date): string {
+  if (Number.isNaN(date.getTime())) return '无效时间';
+  return date.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
+}
+
+function formatIntegerBytes(bytes: Uint8Array): string {
+  if (!bytes.length) return '0';
+  const hex = formatHexBytes(bytes, ':');
+  if (bytes.length <= 6) {
+    let val = 0n;
+    const negative = (bytes[0] & 0x80) !== 0;
+    for (const b of bytes) {
+      val = (val << 8n) | BigInt(b);
+    }
+    if (negative) {
+      val -= 1n << BigInt(bytes.length * 8);
+    }
+    return `${val.toString(10)} (0x${bytesToHexCompact(bytes)})`;
+  }
+  return hex;
+}
+
+function formatSerialBytes(bytes: Uint8Array): string {
+  if (!bytes.length) return '';
+  let view = bytes;
+  if (view.length > 1 && view[0] === 0x00 && (view[1] & 0x80) !== 0) {
+    view = view.subarray(1);
+  }
+  return bytesToHexCompact(view);
+}
+
+function getBitLengthFromPositiveInteger(bytes: Uint8Array): number {
+  let start = 0;
+  while (start < bytes.length && bytes[start] === 0) {
+    start++;
+  }
+  if (start >= bytes.length) return 0;
+  const firstByte = bytes[start];
+  const leadingBits = 8 - Math.clz32(firstByte) + 24;
+  return leadingBits + (bytes.length - start - 1) * 8;
+}
+
+function formatOidWithName(oid: string, industry: IndustryType): string {
+  const meta = getOidMetadata(oid, industry);
+  if (meta.known && meta.name !== oid) {
+    return `${meta.name} (${oid})`;
+  }
+  return oid;
+}
+
+function formatIpAddress(bytes: Uint8Array): string {
+  if (bytes.length === 4) {
+    return Array.from(bytes).join('.');
+  }
+  if (bytes.length === 16) {
+    const groups: string[] = [];
+    for (let i = 0; i < 16; i += 2) {
+      groups.push(((bytes[i] << 8) | bytes[i + 1]).toString(16));
+    }
+    return groups.join(':');
+  }
+  if (bytes.length === 8) {
+    const ip = Array.from(bytes.subarray(0, 4)).join('.');
+    const mask = Array.from(bytes.subarray(4, 8)).join('.');
+    return `${ip}/${mask}`;
+  }
+  if (bytes.length === 32) {
+    const ip = formatIpAddress(bytes.subarray(0, 16));
+    const mask = formatIpAddress(bytes.subarray(16, 32));
+    return `${ip}/${mask}`;
+  }
+  return formatHexBytes(bytes);
+}
+
+function parseDistinguishedNameEntries(
+  dnBlock: asn1js.BaseBlock,
+  industry: IndustryType
+): { map: Record<string, string>; entries: CertificateDnEntry[] } {
+  const map: Record<string, string> = {};
+  const entries: CertificateDnEntry[] = [];
+
+  for (const rdn of getChildren(dnBlock)) {
+    for (const atv of getChildren(rdn)) {
+      const parts = getChildren(atv);
+      if (parts.length < 2) continue;
+
+      const oidBlock = parts[0];
+      const valBlock = parts[1];
+      if (!(oidBlock instanceof asn1js.ObjectIdentifier)) continue;
+
+      const oid = oidBlock.valueBlock.toString();
+      const rawBytes = getValueHexBytes(valBlock);
+      const rawHex = formatHexBytes(rawBytes);
+
+      let value = decodeAsn1StringBlock(valBlock);
+      if (value === null) {
+        if (valBlock instanceof asn1js.ObjectIdentifier) {
+          value = formatOidWithName(valBlock.valueBlock.toString(), industry);
+        } else {
+          value = tryDecodeReadableText(rawBytes, false) ?? `#${bytesToHexCompact(rawBytes)}`;
         }
       }
-    } catch (e) {
-      // 忽略解析错误
+
+      const shortName = DN_OID_SHORT_NAMES[oid];
+      const meta = getOidMetadata(oid, industry);
+      const key = shortName || (meta.known ? meta.name : oid);
+
+      entries.push({
+        oid,
+        shortName,
+        label: meta.known ? meta.name : oid,
+        value,
+        rawHex,
+      });
+
+      if (map[key]) {
+        map[key] = `${map[key]}, ${value}`;
+      } else {
+        map[key] = value;
+      }
+    }
+  }
+
+  return { map, entries };
+}
+
+function formatGeneralName(block: asn1js.BaseBlock, industry: IndustryType): string {
+  const tagClass = block.idBlock.tagClass;
+  const tagNumber = block.idBlock.tagNumber;
+
+  if (tagClass !== 3) {
+    return summarizeAsn1Node(block, industry);
+  }
+
+  const rawBytes = getValueHexBytes(block);
+
+  switch (tagNumber) {
+    case 0: {
+      // otherName [0] IMPLICIT SEQUENCE { type-id OBJECT IDENTIFIER, value [0] EXPLICIT ANY }
+      let children = getChildren(block);
+      if (!children.length && rawBytes.length) {
+        const inner = decodeStrictDer(rawBytes);
+        if (inner) children = getChildren(inner);
+      }
+      if (children.length >= 1 && children[0] instanceof asn1js.ObjectIdentifier) {
+        const typeOid = children[0].valueBlock.toString();
+        const typeLabel = formatOidWithName(typeOid, industry);
+        if (children.length >= 2) {
+          const valWrapper = children[1];
+          const valInner = getChildren(valWrapper)[0] ?? decodeStrictDer(getValueHexBytes(valWrapper));
+          const valText = valInner
+            ? summarizeAsn1Node(valInner, industry)
+            : tryDecodeReadableText(getValueHexBytes(valWrapper), false) ?? formatHexBytes(getValueHexBytes(valWrapper));
+          return `OtherName [${typeLabel}]: ${valText}`;
+        }
+        return `OtherName [${typeLabel}]`;
+      }
+      return `OtherName: ${formatHexBytes(rawBytes)}`;
+    }
+    case 1:
+      return `Email: ${tryDecodeReadableText(rawBytes, false) ?? new TextDecoder('latin1').decode(rawBytes)}`;
+    case 2:
+      return `DNS: ${tryDecodeReadableText(rawBytes, false) ?? new TextDecoder('latin1').decode(rawBytes)}`;
+    case 3:
+      return `X400Address: ${summarizeAsn1Node(block, industry)}`;
+    case 4: {
+      // directoryName [4] EXPLICIT Name
+      const inner = getChildren(block)[0] ?? decodeStrictDer(rawBytes);
+      if (inner) {
+        const { map } = parseDistinguishedNameEntries(inner, industry);
+        const formatted = formatDistinguishedName(map);
+        if (formatted) return `目录名 (DN): ${formatted}`;
+      }
+      return `目录名 (DN): ${formatHexBytes(rawBytes)}`;
+    }
+    case 5:
+      return `EDIPartyName: ${summarizeAsn1Node(block, industry)}`;
+    case 6:
+      return `URI: ${tryDecodeReadableText(rawBytes, false) ?? new TextDecoder('latin1').decode(rawBytes)}`;
+    case 7:
+      return `IP: ${formatIpAddress(rawBytes)}`;
+    case 8: {
+      const oidBlock = decodeImplicitUniversal(0x06, rawBytes);
+      if (oidBlock instanceof asn1js.ObjectIdentifier) {
+        return `RegisteredID: ${formatOidWithName(oidBlock.valueBlock.toString(), industry)}`;
+      }
+      return `RegisteredID: ${formatHexBytes(rawBytes)}`;
+    }
+    default: {
+      const text = tryDecodeReadableText(rawBytes, true);
+      return `GeneralName [${tagNumber}]: ${text ?? formatHexBytes(rawBytes)}`;
+    }
+  }
+}
+
+function getTagLabel(block: asn1js.BaseBlock): string {
+  const { tagClass, tagNumber, isConstructed } = block.idBlock;
+  if (tagClass === 1) {
+    return UNIVERSAL_TAG_NAMES[tagNumber] || `UNIVERSAL [${tagNumber}]`;
+  }
+  const className = tagClass === 2 ? 'APPLICATION' : tagClass === 3 ? 'CONTEXT' : 'PRIVATE';
+  return `[${tagNumber}] ${className}${isConstructed ? ' (Constructed)' : ''}`;
+}
+
+function renderAsn1Tree(
+  block: asn1js.BaseBlock,
+  industry: IndustryType,
+  depth = 0,
+  counter = { count: 0 }
+): string {
+  const indent = '  '.repeat(depth);
+  if (counter.count >= MAX_ASN1_NODES) {
+    return `${indent}...(节点过多，已省略后续项)`;
+  }
+  if (depth > MAX_ASN1_DEPTH) {
+    return `${indent}...(嵌套过深，已省略)`;
+  }
+  counter.count++;
+
+  const tagLabel = getTagLabel(block);
+
+  if (block instanceof asn1js.ObjectIdentifier) {
+    const oid = block.valueBlock.toString();
+    return `${indent}${tagLabel}: ${formatOidWithName(oid, industry)}`;
+  }
+
+  if (block instanceof asn1js.Boolean) {
+    return `${indent}${tagLabel}: ${block.valueBlock.value ? 'true' : 'false'}`;
+  }
+
+  if (block instanceof asn1js.Null) {
+    return `${indent}${tagLabel}`;
+  }
+
+  if (block instanceof asn1js.Integer || block instanceof asn1js.Enumerated) {
+    return `${indent}${tagLabel}: ${formatIntegerBytes(getValueHexBytes(block))}`;
+  }
+
+  if (block instanceof asn1js.UTCTime || block instanceof asn1js.GeneralizedTime) {
+    return `${indent}${tagLabel}: ${formatIsoTime(parseAsn1TimeBlock(block))}`;
+  }
+
+  const strVal = decodeAsn1StringBlock(block);
+  if (strVal !== null) {
+    return `${indent}${tagLabel}: "${strVal}"`;
+  }
+
+  if (block instanceof asn1js.BitString) {
+    const bytes = getValueHexBytes(block);
+    const unused = block.valueBlock.unusedBits || 0;
+    const totalBits = Math.max(0, bytes.length * 8 - unused);
+    const header = `${indent}${tagLabel} (${totalBits} bits${unused ? `, unused=${unused}` : ''})`;
+    if (unused === 0 && bytes.length >= 2) {
+      const inner = decodeStrictDer(bytes);
+      if (inner) {
+        return `${header} [封装 ASN.1]\n${renderAsn1Tree(inner, industry, depth + 1, counter)}`;
+      }
+    }
+    return `${header}: ${formatHexBytes(bytes)}`;
+  }
+
+  if (block instanceof asn1js.OctetString) {
+    const bytes = getValueHexBytes(block);
+    const inner = bytes.length >= 2 ? decodeStrictDer(bytes) : null;
+    if (inner) {
+      return `${indent}${tagLabel} (${bytes.length} 字节) [封装 ASN.1]\n${renderAsn1Tree(inner, industry, depth + 1, counter)}`;
+    }
+    const text = tryDecodeReadableText(bytes, true);
+    if (text !== null) {
+      return `${indent}${tagLabel} (${bytes.length} 字节): "${text}"\n${indent}  HEX: ${formatHexBytes(bytes)}`;
+    }
+    return `${indent}${tagLabel} (${bytes.length} 字节): ${formatHexBytes(bytes)}`;
+  }
+
+  const children = getChildren(block);
+  if (block.idBlock.isConstructed || children.length > 0) {
+    if (!children.length) {
+      return `${indent}${tagLabel} (空)`;
+    }
+    const lines = [`${indent}${tagLabel} (${children.length} 项)`];
+    for (const child of children) {
+      if (counter.count >= MAX_ASN1_NODES) {
+        lines.push(`${indent}  ...(更多节点已省略)`);
+        break;
+      }
+      lines.push(renderAsn1Tree(child, industry, depth + 1, counter));
+    }
+    return lines.join('\n');
+  }
+
+  // Primitive CONTEXT_SPECIFIC / APPLICATION / PRIVATE
+  const rawBytes = getValueHexBytes(block);
+  const inner = rawBytes.length >= 2 ? decodeStrictDer(rawBytes) : null;
+  if (inner) {
+    return `${indent}${tagLabel} (${rawBytes.length} 字节) [封装 ASN.1]\n${renderAsn1Tree(inner, industry, depth + 1, counter)}`;
+  }
+  const text = tryDecodeReadableText(rawBytes, true);
+  if (text !== null) {
+    return `${indent}${tagLabel} (${rawBytes.length} 字节): "${text}"`;
+  }
+  return `${indent}${tagLabel} (${rawBytes.length} 字节): ${formatHexBytes(rawBytes)}`;
+}
+
+function summarizeAsn1Node(block: asn1js.BaseBlock, industry: IndustryType, depth = 0): string {
+  if (depth > 6) return '...';
+
+  if (block instanceof asn1js.ObjectIdentifier) {
+    return formatOidWithName(block.valueBlock.toString(), industry);
+  }
+  if (block instanceof asn1js.Boolean) {
+    return block.valueBlock.value ? '是 (true)' : '否 (false)';
+  }
+  if (block instanceof asn1js.Null) {
+    return 'NULL';
+  }
+  if (block instanceof asn1js.Integer || block instanceof asn1js.Enumerated) {
+    return formatIntegerBytes(getValueHexBytes(block));
+  }
+  if (block instanceof asn1js.UTCTime || block instanceof asn1js.GeneralizedTime) {
+    return formatIsoTime(parseAsn1TimeBlock(block));
+  }
+  const strVal = decodeAsn1StringBlock(block);
+  if (strVal !== null) {
+    return strVal;
+  }
+  if (block instanceof asn1js.OctetString) {
+    const bytes = getValueHexBytes(block);
+    const inner = bytes.length >= 2 ? decodeStrictDer(bytes) : null;
+    if (inner) return summarizeAsn1Node(inner, industry, depth + 1);
+    const text = tryDecodeReadableText(bytes, true);
+    if (text !== null) return text;
+    return formatHexBytes(bytes);
+  }
+  if (block instanceof asn1js.BitString) {
+    const bytes = getValueHexBytes(block);
+    if ((block.valueBlock.unusedBits || 0) === 0 && bytes.length >= 2) {
+      const inner = decodeStrictDer(bytes);
+      if (inner) return summarizeAsn1Node(inner, industry, depth + 1);
+    }
+    return formatHexBytes(bytes);
+  }
+
+  const children = getChildren(block);
+  if (children.length > 0) {
+    return children
+      .slice(0, 6)
+      .map((child) => summarizeAsn1Node(child, industry, depth + 1))
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  const rawBytes = getValueHexBytes(block);
+  const inner = rawBytes.length >= 2 ? decodeStrictDer(rawBytes) : null;
+  if (inner) return summarizeAsn1Node(inner, industry, depth + 1);
+  const text = tryDecodeReadableText(rawBytes, true);
+  return text ?? formatHexBytes(rawBytes);
+}
+
+function buildHumanReadableFallback(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields?: CertificateExtensionField[] } {
+  const strVal = decodeAsn1StringBlock(block);
+  if (strVal !== null) {
+    return {
+      value: strVal,
+      summary: strVal,
+      fields: [{ label: `解码内容 (${getTagLabel(block)})`, value: strVal }],
+    };
+  }
+
+  if (block instanceof asn1js.ObjectIdentifier) {
+    const text = formatOidWithName(block.valueBlock.toString(), industry);
+    return {
+      value: text,
+      summary: text,
+      fields: [{ label: '对象标识符 (OID)', value: text, mono: true }],
+    };
+  }
+
+  if (block instanceof asn1js.Boolean) {
+    const text = block.valueBlock.value ? '是 (true)' : '否 (false)';
+    return {
+      value: text,
+      summary: text,
+      fields: [{ label: '布尔值', value: text }],
+    };
+  }
+
+  if (block instanceof asn1js.Null) {
+    return {
+      value: 'NULL (标记存在，无附加值)',
+      summary: 'NULL',
+      fields: [{ label: '值', value: 'NULL (无附加数据)' }],
+    };
+  }
+
+  if (block instanceof asn1js.Integer || block instanceof asn1js.Enumerated) {
+    const text = formatIntegerBytes(getValueHexBytes(block));
+    return {
+      value: text,
+      summary: text,
+      fields: [{ label: '整数值', value: text, mono: true }],
+    };
+  }
+
+  if (block instanceof asn1js.UTCTime || block instanceof asn1js.GeneralizedTime) {
+    const text = formatIsoTime(parseAsn1TimeBlock(block));
+    return {
+      value: text,
+      summary: text,
+      fields: [{ label: '时间', value: text }],
+    };
+  }
+
+  if (block instanceof asn1js.OctetString) {
+    const bytes = getValueHexBytes(block);
+    const inner = bytes.length >= 2 ? decodeStrictDer(bytes) : null;
+    if (inner) {
+      return buildHumanReadableFallback(inner, industry);
+    }
+    const text = tryDecodeReadableText(bytes, true);
+    const hex = formatHexBytes(bytes);
+    if (text !== null) {
+      return {
+        value: text,
+        summary: text,
+        fields: [
+          { label: '解码文本', value: text },
+          { label: '原始十六进制', value: hex, mono: true },
+        ],
+      };
+    }
+    return {
+      value: hex || '(空)',
+      summary: hex ? `${bytes.length} 字节 · ${hex.slice(0, 48)}` : '(空)',
+      fields: [
+        { label: '数据长度', value: `${bytes.length} 字节` },
+        { label: '十六进制', value: hex || '(空)', mono: true },
+      ],
+    };
+  }
+
+  const tree = renderAsn1Tree(block, industry);
+  const summary = summarizeAsn1Node(block, industry);
+  const fields: CertificateExtensionField[] = [];
+
+  // Extract concise key-value hints for top-level SEQUENCE / SET items
+  const children = getChildren(block);
+  if (children.length > 0 && children.length <= 12) {
+    children.forEach((child, index) => {
+      const childSummary = summarizeAsn1Node(child, industry);
+      if (childSummary) {
+        fields.push({
+          label: `项目 [${index}] · ${getTagLabel(child)}`,
+          value: childSummary,
+          mono: !/[\u4e00-\u9fff]/.test(childSummary),
+        });
+      }
+    });
+  }
+
+  return {
+    value: tree,
+    summary: summary || tree.split('\n')[0] || '(已解析 ASN.1)',
+    fields: fields.length ? fields : undefined,
+  };
+}
+
+// --- Specific Standard X.509 Extension Decoders ---
+
+function parseKeyUsageBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} {
+  const bytes = getValueHexBytes(block);
+  const unused = block instanceof asn1js.BitString ? block.valueBlock.unusedBits || 0 : 0;
+  const totalBits = Math.max(0, bytes.length * 8 - unused);
+
+  const bitLabels = [
+    '数字签名 (Digital Signature)',
+    '内容承诺 / 不可否认性 (Non Repudiation)',
+    '密钥加密 (Key Encipherment)',
+    '数据加密 (Data Encipherment)',
+    '密钥协商 (Key Agreement)',
+    '证书签名 (Key Cert Sign)',
+    'CRL 签名 (CRL Sign)',
+    '仅加密 (Encipher Only)',
+    '仅解密 (Decipher Only)',
+  ];
+
+  const usages: string[] = [];
+  for (let i = 0; i < Math.min(bitLabels.length, totalBits); i++) {
+    const byteIndex = Math.floor(i / 8);
+    const bitMask = 0x80 >> (i % 8);
+    if ((bytes[byteIndex] & bitMask) !== 0) {
+      usages.push(bitLabels[i]);
+    }
+  }
+
+  const text = usages.length ? usages.join('\n') : '未指定';
+  return {
+    value: text,
+    summary: usages.length ? usages.map((u) => u.split(' (')[0]).join('、') : '未指定',
+    fields: [
+      { label: '允许用途', value: usages.length ? usages.join('；') : '未指定' },
+      { label: '位掩码 (Hex)', value: formatHexBytes(bytes) || '00', mono: true },
+    ],
+  };
+}
+
+function parseBasicConstraintsBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} {
+  let isCA = false;
+  let pathLen: string | undefined;
+
+  for (const child of getChildren(block)) {
+    if (child instanceof asn1js.Boolean) {
+      isCA = child.valueBlock.value;
+    } else if (child instanceof asn1js.Integer) {
+      pathLen = String(child.valueBlock.valueDec);
+    }
+  }
+
+  const fields: CertificateExtensionField[] = [
+    { label: '是否为 CA 证书', value: isCA ? '是 (CA=TRUE)' : '否 (CA=FALSE)' },
+  ];
+  const lines = [`CA: ${isCA ? '是' : '否'}`];
+  if (pathLen !== undefined) {
+    fields.push({ label: '路径长度限制 (pathLenConstraint)', value: pathLen });
+    lines.push(`路径长度限制: ${pathLen}`);
+  }
+
+  return {
+    value: lines.join('\n'),
+    summary: pathLen !== undefined ? `CA: ${isCA ? '是' : '否'}, 路径长度限制: ${pathLen}` : `CA: ${isCA ? '是' : '否'}`,
+    fields,
+  };
+}
+
+function parseSubjectKeyIdentifierBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} {
+  const bytes = getValueHexBytes(block);
+  const hex = formatHexBytes(bytes, ':');
+  return {
+    value: hex,
+    summary: hex,
+    fields: [{ label: '密钥标识符 (Key ID)', value: hex, mono: true }],
+  };
+}
+
+function parseAuthorityKeyIdentifierBlock(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const fields: CertificateExtensionField[] = [];
+  const lines: string[] = [];
+
+  for (const item of getChildren(block)) {
+    const tag = item.idBlock.tagNumber;
+    const raw = getValueHexBytes(item);
+    if (tag === 0) {
+      const keyId = formatHexBytes(raw, ':');
+      fields.push({ label: '授权密钥标识 (Key ID)', value: keyId, mono: true });
+      lines.push(`Key ID: ${keyId}`);
+    } else if (tag === 1) {
+      const names = getChildren(item).map((gn) => formatGeneralName(gn, industry));
+      const issuerText = names.length ? names.join('\n') : formatHexBytes(raw);
+      fields.push({ label: '授权证书颁发者 (Cert Issuer)', value: issuerText });
+      lines.push(`Issuer: ${issuerText}`);
+    } else if (tag === 2) {
+      const serial = formatHexBytes(raw, ':');
+      fields.push({ label: '授权证书序列号 (Cert Serial)', value: serial, mono: true });
+      lines.push(`Serial: ${serial}`);
+    }
+  }
+
+  if (!lines.length) {
+    const fallback = formatHexBytes(getValueHexBytes(block), ':');
+    return {
+      value: fallback,
+      summary: fallback,
+      fields: [{ label: '授权密钥标识', value: fallback, mono: true }],
+    };
+  }
+
+  return {
+    value: lines.join('\n'),
+    summary: lines[0],
+    fields,
+  };
+}
+
+function parseGeneralNamesExtension(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const names = getChildren(block).map((item) => formatGeneralName(item, industry));
+  const fields = names.map((entry, idx) => {
+    const sep = entry.indexOf(': ');
+    if (sep > 0) {
+      return {
+        label: `${entry.slice(0, sep)} #${idx + 1}`,
+        value: entry.slice(sep + 2),
+        mono: true,
+      };
+    }
+    return { label: `条目 #${idx + 1}`, value: entry, mono: true };
+  });
+
+  return {
+    value: names.length ? names.join('\n') : '无',
+    summary: names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ` 等 ${names.length} 项` : '') : '无',
+    fields,
+  };
+}
+
+function parseExtKeyUsageBlock(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const items: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+
+  for (const child of getChildren(block)) {
+    if (child instanceof asn1js.ObjectIdentifier) {
+      const oid = child.valueBlock.toString();
+      const meta = getOidMetadata(oid, industry);
+      const formatted = meta.known && meta.name !== oid ? `${meta.name} (${oid})` : oid;
+      items.push(formatted);
+      fields.push({
+        label: meta.known ? meta.name : '扩展用途 OID',
+        value: oid,
+        mono: true,
+      });
+    }
+  }
+
+  return {
+    value: items.length ? items.join('\n') : '未指定',
+    summary: items.length ? items.map((s) => s.split(' (')[0]).join('、') : '未指定',
+    fields,
+  };
+}
+
+function parseCrlDistributionPointsBlock(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const reasonNames = [
+    '未使用 (unused)',
+    '密钥泄露 (keyCompromise)',
+    'CA 泄露 (cACompromise)',
+    '隶属关系变更 (affiliationChanged)',
+    '已被取代 (superseded)',
+    '停止运行 (cessationOfOperation)',
+    '证书挂起 (certificateHold)',
+    '权限撤销 (privilegeWithdrawn)',
+    'AA 泄露 (aACompromise)',
+  ];
+
+  const lines: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+  const urls: string[] = [];
+
+  getChildren(block).forEach((dp, index) => {
+    const dpLabel = `分发点 #${index + 1}`;
+    const dpLines: string[] = [];
+
+    for (const part of getChildren(dp)) {
+      if (part.idBlock.tagClass !== 3) continue;
+      if (part.idBlock.tagNumber === 0) {
+        // distributionPoint [0] DistributionPointName
+        for (const nameChoice of getChildren(part)) {
+          if (nameChoice.idBlock.tagClass === 3 && nameChoice.idBlock.tagNumber === 0) {
+            // fullName [0] GeneralNames
+            for (const gn of getChildren(nameChoice)) {
+              const formatted = formatGeneralName(gn, industry);
+              dpLines.push(formatted);
+              fields.push({ label: `${dpLabel} 地址`, value: formatted, mono: true });
+              urls.push(formatted.replace(/^URI:\s*/, ''));
+            }
+          } else if (nameChoice.idBlock.tagClass === 3 && nameChoice.idBlock.tagNumber === 1) {
+            // nameRelativeToCRLIssuer [1]
+            const { map } = parseDistinguishedNameEntries(nameChoice, industry);
+            const dn = formatDistinguishedName(map) || summarizeAsn1Node(nameChoice, industry);
+            dpLines.push(`相对名称: ${dn}`);
+            fields.push({ label: `${dpLabel} 相对名称`, value: dn });
+          }
+        }
+      } else if (part.idBlock.tagNumber === 1) {
+        // reasons [1] ReasonFlags BIT STRING
+        const raw = getValueHexBytes(part);
+        const bitBytes = raw.length > 1 ? raw.subarray(1) : raw;
+        const activeReasons: string[] = [];
+        for (let i = 0; i < Math.min(reasonNames.length, bitBytes.length * 8); i++) {
+          if ((bitBytes[Math.floor(i / 8)] & (0x80 >> (i % 8))) !== 0) {
+            activeReasons.push(reasonNames[i]);
+          }
+        }
+        const reasonStr = activeReasons.join('、') || formatHexBytes(raw);
+        dpLines.push(`吊销原因: ${reasonStr}`);
+        fields.push({ label: `${dpLabel} 吊销原因`, value: reasonStr });
+      } else if (part.idBlock.tagNumber === 2) {
+        // cRLIssuer [2] GeneralNames
+        const issuers = getChildren(part).map((gn) => formatGeneralName(gn, industry));
+        if (issuers.length) {
+          dpLines.push(`CRL 颁发者: ${issuers.join(', ')}`);
+          fields.push({ label: `${dpLabel} CRL 颁发者`, value: issuers.join(', ') });
+        }
+      }
     }
 
+    if (dpLines.length) {
+      lines.push(`[${dpLabel}]\n${dpLines.map((l) => `  ${l}`).join('\n')}`);
+    }
+  });
+
+  if (!lines.length) {
+    const fallback = buildHumanReadableFallback(block, industry);
+    return { ...fallback, fields: fallback.fields || [] };
+  }
+
+  return {
+    value: lines.join('\n\n'),
+    summary: urls.length ? urls.join(', ') : lines[0].replace(/\s+/g, ' '),
+    fields,
+  };
+}
+
+function parseAuthorityInfoAccessBlock(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const lines: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+
+  for (const desc of getChildren(block)) {
+    const parts = getChildren(desc);
+    if (parts.length < 2) continue;
+    const methodOid = parts[0] instanceof asn1js.ObjectIdentifier ? parts[0].valueBlock.toString() : '';
+    const methodLabel = methodOid ? formatOidWithName(methodOid, industry) : summarizeAsn1Node(parts[0], industry);
+    const location = formatGeneralName(parts[1], industry);
+    lines.push(`${methodLabel}\n  ${location}`);
+    fields.push({
+      label: methodOid ? getOidMetadata(methodOid, industry).name : '访问方法',
+      value: location,
+      mono: true,
+    });
+  }
+
+  if (!lines.length) {
+    const fallback = buildHumanReadableFallback(block, industry);
+    return { ...fallback, fields: fallback.fields || [] };
+  }
+
+  return {
+    value: lines.join('\n\n'),
+    summary: fields.map((f) => `${f.label.split(' (')[0]}: ${f.value.replace(/^URI:\s*/, '')}`).join(' | '),
+    fields,
+  };
+}
+
+function parseCertificatePoliciesBlock(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const lines: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+  const summaryParts: string[] = [];
+
+  getChildren(block).forEach((policyInfo, index) => {
+    const parts = getChildren(policyInfo);
+    if (!parts.length) return;
+    const policyOid = parts[0] instanceof asn1js.ObjectIdentifier ? parts[0].valueBlock.toString() : '';
+    const policyLabel = policyOid ? formatOidWithName(policyOid, industry) : summarizeAsn1Node(parts[0], industry);
+    summaryParts.push(policyOid ? getOidMetadata(policyOid, industry).name : policyLabel);
+
+    const entryLines = [`[策略 #${index + 1}] ${policyLabel}`];
+    fields.push({ label: `策略 #${index + 1} OID`, value: policyLabel, mono: true });
+
+    if (parts.length > 1) {
+      for (const qualifierInfo of getChildren(parts[1])) {
+        const qParts = getChildren(qualifierInfo);
+        if (qParts.length < 2) continue;
+        const qOid = qParts[0] instanceof asn1js.ObjectIdentifier ? qParts[0].valueBlock.toString() : '';
+        const qName = qOid ? getOidMetadata(qOid, industry).name : '限定符';
+        let qVal = '';
+        if (qOid === '1.3.6.1.5.5.7.2.1') {
+          qVal = decodeAsn1StringBlock(qParts[1]) ?? summarizeAsn1Node(qParts[1], industry);
+        } else if (qOid === '1.3.6.1.5.5.7.2.2') {
+          // UserNotice ::= SEQUENCE { noticeRef OPTIONAL, explicitText OPTIONAL }
+          const unParts = getChildren(qParts[1]).map((p) => summarizeAsn1Node(p, industry));
+          qVal = unParts.join(' | ');
+        } else {
+          qVal = summarizeAsn1Node(qParts[1], industry);
+        }
+        entryLines.push(`  ${qName}: ${qVal}`);
+        fields.push({ label: `策略 #${index + 1} ${qName}`, value: qVal, mono: qOid === '1.3.6.1.5.5.7.2.1' });
+      }
+    }
+
+    lines.push(entryLines.join('\n'));
+  });
+
+  if (!lines.length) {
+    const fallback = buildHumanReadableFallback(block, industry);
+    return { ...fallback, fields: fallback.fields || [] };
+  }
+
+  return {
+    value: lines.join('\n\n'),
+    summary: summaryParts.join('、'),
+    fields,
+  };
+}
+
+function parseNameConstraintsBlock(
+  block: asn1js.BaseBlock,
+  industry: IndustryType
+): { value: string; summary: string; fields: CertificateExtensionField[] } {
+  const permitted: string[] = [];
+  const excluded: string[] = [];
+
+  for (const subtreeGroup of getChildren(block)) {
+    if (subtreeGroup.idBlock.tagClass !== 3) continue;
+    const target = subtreeGroup.idBlock.tagNumber === 0 ? permitted : subtreeGroup.idBlock.tagNumber === 1 ? excluded : null;
+    if (!target) continue;
+    for (const subtree of getChildren(subtreeGroup)) {
+      const base = getChildren(subtree)[0];
+      if (base) target.push(formatGeneralName(base, industry));
+    }
+  }
+
+  const lines: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+  if (permitted.length) {
+    lines.push(`允许范围 (Permitted):\n${permitted.map((v) => `  ${v}`).join('\n')}`);
+    fields.push({ label: '允许范围 (Permitted)', value: permitted.join('\n'), mono: true });
+  }
+  if (excluded.length) {
+    lines.push(`排除范围 (Excluded):\n${excluded.map((v) => `  ${v}`).join('\n')}`);
+    fields.push({ label: '排除范围 (Excluded)', value: excluded.join('\n'), mono: true });
+  }
+
+  if (!lines.length) {
+    const fallback = buildHumanReadableFallback(block, industry);
+    return { ...fallback, fields: fallback.fields || [] };
+  }
+
+  return {
+    value: lines.join('\n\n'),
+    summary: `允许 ${permitted.length} 项 / 排除 ${excluded.length} 项`,
+    fields,
+  };
+}
+
+function parsePrivateKeyUsagePeriodBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} {
+  const lines: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+
+  for (const part of getChildren(block)) {
+    const raw = getValueHexBytes(part);
+    const decodedTime = decodeImplicitUniversal(0x18, raw);
+    const formatted = decodedTime ? formatIsoTime(parseAsn1TimeBlock(decodedTime)) : formatHexBytes(raw);
+    if (part.idBlock.tagNumber === 0) {
+      lines.push(`私钥生效时间 (notBefore): ${formatted}`);
+      fields.push({ label: '私钥生效时间', value: formatted });
+    } else if (part.idBlock.tagNumber === 1) {
+      lines.push(`私钥过期时间 (notAfter): ${formatted}`);
+      fields.push({ label: '私钥过期时间', value: formatted });
+    }
+  }
+
+  return {
+    value: lines.join('\n') || '无',
+    summary: lines.join(' / ') || '无',
+    fields,
+  };
+}
+
+function parseSctListBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} | null {
+  const data = getValueHexBytes(block);
+  if (data.length < 4) return null;
+
+  const listLen = (data[0] << 8) | data[1];
+  if (listLen + 2 !== data.length) return null;
+
+  const hashNames: Record<number, string> = { 0: 'None', 1: 'MD5', 2: 'SHA1', 3: 'SHA224', 4: 'SHA256', 5: 'SHA384', 6: 'SHA512' };
+  const sigNames: Record<number, string> = { 0: 'Anonymous', 1: 'RSA', 2: 'DSA', 3: 'ECDSA' };
+
+  const lines: string[] = [];
+  const fields: CertificateExtensionField[] = [];
+  let offset = 2;
+  let index = 0;
+
+  while (offset + 2 <= data.length) {
+    const sctLen = (data[offset] << 8) | data[offset + 1];
+    offset += 2;
+    if (offset + sctLen > data.length || sctLen < 43) break;
+
+    const sct = data.subarray(offset, offset + sctLen);
+    offset += sctLen;
+    index++;
+
+    const version = sct[0];
+    const logId = formatHexBytes(sct.subarray(1, 33), ':');
+    let tsMs = 0n;
+    for (let i = 33; i < 41; i++) {
+      tsMs = (tsMs << 8n) | BigInt(sct[i]);
+    }
+    const tsDate = new Date(Number(tsMs));
+    const extLen = (sct[41] << 8) | sct[42];
+    const sigOffset = 43 + extLen;
+    const hashAlg = sigOffset < sct.length ? hashNames[sct[sigOffset]] ?? `Hash(${sct[sigOffset]})` : '?';
+    const sigAlg = sigOffset + 1 < sct.length ? sigNames[sct[sigOffset + 1]] ?? `Sig(${sct[sigOffset + 1]})` : '?';
+
+    lines.push(
+      `[SCT #${index}]\n  版本: v${version + 1}\n  Log ID: ${logId}\n  时间戳: ${formatIsoTime(tsDate)}\n  签名算法: ${hashAlg} / ${sigAlg}`
+    );
+    fields.push({ label: `SCT #${index} 时间戳`, value: formatIsoTime(tsDate) });
+    fields.push({ label: `SCT #${index} Log ID`, value: logId, mono: true });
+  }
+
+  if (!index) return null;
+
+  return {
+    value: lines.join('\n\n'),
+    summary: `共 ${index} 条证书透明度 (CT) 时间戳记录`,
+    fields,
+  };
+}
+
+function parseNetscapeCertTypeBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} {
+  const bytes = getValueHexBytes(block);
+  const labels = [
+    'SSL 客户端 (SSL Client)',
+    'SSL 服务器 (SSL Server)',
+    'S/MIME',
+    '对象签名 (Object Signing)',
+    '保留 (Reserved)',
+    'SSL CA',
+    'S/MIME CA',
+    '对象签名 CA (Object Signing CA)',
+  ];
+  const flags: string[] = [];
+  if (bytes.length > 0) {
+    for (let i = 0; i < 8; i++) {
+      if ((bytes[0] & (0x80 >> i)) !== 0) {
+        flags.push(labels[i]);
+      }
+    }
+  }
+  const text = flags.length ? flags.join('\n') : formatHexBytes(bytes);
+  return {
+    value: text,
+    summary: flags.length ? flags.map((f) => f.split(' (')[0]).join('、') : formatHexBytes(bytes),
+    fields: [{ label: '证书类型', value: flags.join('；') || formatHexBytes(bytes) }],
+  };
+}
+
+function parseExtension(
+  oid: string,
+  critical: boolean,
+  rawBytes: Uint8Array,
+  industry: IndustryType
+): CertificateExtension {
+  const meta = getOidMetadata(oid, industry);
+  const rawHex = formatHexBytes(rawBytes);
+  const hexDump = formatHexDump(rawBytes);
+  const valueBlock = decodeStrictDer(rawBytes);
+  const asn1Tree = valueBlock ? renderAsn1Tree(valueBlock, industry) : undefined;
+
+  let parsed: {
+    value: string;
+    summary: string;
+    fields?: CertificateExtensionField[];
+  } | null = null;
+
+  if (valueBlock) {
+    try {
+      switch (oid) {
+        case '2.5.29.15':
+          parsed = parseKeyUsageBlock(valueBlock);
+          break;
+        case '2.5.29.19':
+          parsed = parseBasicConstraintsBlock(valueBlock);
+          break;
+        case '2.5.29.14':
+          parsed = parseSubjectKeyIdentifierBlock(valueBlock);
+          break;
+        case '2.5.29.35':
+          parsed = parseAuthorityKeyIdentifierBlock(valueBlock, industry);
+          break;
+        case '2.5.29.17':
+        case '2.5.29.18':
+          parsed = parseGeneralNamesExtension(valueBlock, industry);
+          break;
+        case '2.5.29.37':
+          parsed = parseExtKeyUsageBlock(valueBlock, industry);
+          break;
+        case '2.5.29.31':
+        case '2.5.29.46':
+          parsed = parseCrlDistributionPointsBlock(valueBlock, industry);
+          break;
+        case '1.3.6.1.5.5.7.1.1':
+        case '1.3.6.1.5.5.7.1.11':
+          parsed = parseAuthorityInfoAccessBlock(valueBlock, industry);
+          break;
+        case '2.5.29.32':
+          parsed = parseCertificatePoliciesBlock(valueBlock, industry);
+          break;
+        case '2.5.29.30':
+          parsed = parseNameConstraintsBlock(valueBlock, industry);
+          break;
+        case '2.5.29.16':
+          parsed = parsePrivateKeyUsagePeriodBlock(valueBlock);
+          break;
+        case '1.3.6.1.4.1.11129.2.4.2':
+          parsed = parseSctListBlock(valueBlock);
+          break;
+        case '1.3.6.1.5.5.7.48.1.5':
+          parsed = {
+            value: '此 OCSP 签名证书不要求检查吊销状态 (NULL)',
+            summary: 'OCSP 不检查吊销',
+            fields: [{ label: '含义', value: '客户端无需对该 OCSP 响应签名证书执行吊销检查' }],
+          };
+          break;
+        case '1.3.6.1.4.1.11129.2.4.3':
+          parsed = {
+            value: '此证书为证书透明度 (CT) 预证书，不得直接用于 TLS 连接 (NULL)',
+            summary: 'CT 预证书标记',
+            fields: [{ label: '含义', value: 'RFC 6962 Precertificate Poison 关键扩展' }],
+          };
+          break;
+        case '2.16.840.1.113730.1.1':
+          parsed = parseNetscapeCertTypeBlock(valueBlock);
+          break;
+        case '2.5.29.36':
+        case '2.5.29.54':
+        case '1.3.6.1.5.5.7.1.24':
+        case '2.16.840.1.113730.1.13':
+        case '1.3.6.1.4.1.311.20.2':
+        case '1.3.6.1.4.1.311.21.7':
+        default:
+          parsed = buildHumanReadableFallback(valueBlock, industry);
+          break;
+      }
+    } catch {
+      parsed = buildHumanReadableFallback(valueBlock, industry);
+    }
+  }
+
+  if (!parsed) {
+    // Non-ASN.1 raw payload inside extension OCTET STRING (e.g., plain text or binary custom OID)
+    const readable = tryDecodeReadableText(rawBytes, true);
+    if (readable !== null) {
+      parsed = {
+        value: readable,
+        summary: readable,
+        fields: [
+          { label: '解码文本', value: readable },
+          { label: '数据长度', value: `${rawBytes.length} 字节` },
+        ],
+      };
+    } else {
+      parsed = {
+        value: rawHex ? `原始十六进制 (${rawBytes.length} 字节):\n${rawHex}` : '(空扩展值)',
+        summary: rawHex ? `${rawBytes.length} 字节 · ${rawHex.slice(0, 48)}` : '(空)',
+        fields: [
+          { label: '数据长度', value: `${rawBytes.length} 字节` },
+          { label: '原始十六进制', value: rawHex || '(空)', mono: true },
+        ],
+      };
+    }
+  }
+
+  const finalSummary = (parsed.summary || parsed.value || rawHex || '(空)').replace(/\s+/g, ' ').trim();
+  const finalValue = (parsed.value || asn1Tree || rawHex || '(空)').trim();
+
+  return {
+    oid,
+    name: meta.name,
+    description: meta.description,
+    critical,
+    source: 'extension',
+    value: finalValue,
+    summary: finalSummary.length > 120 ? `${finalSummary.slice(0, 120)}...` : finalSummary,
+    fields: parsed.fields,
+    asn1Tree,
+    rawHex,
+    hexDump,
+    byteLength: rawBytes.length,
+  };
+}
+
+function parsePublicKeyBlock(
+  spkiBlock: asn1js.BaseBlock,
+  industry: IndustryType
+): CertificateInfo['publicKey'] {
+  try {
+    const parts = getChildren(spkiBlock);
+    const algSeq = parts[0];
+    const bitString = parts[1];
+
+    const algParts = getChildren(algSeq);
+    const algOid = algParts[0] instanceof asn1js.ObjectIdentifier ? algParts[0].valueBlock.toString() : '';
+    const paramBlock = algParts[1];
+    const pubKeyBytes = getValueHexBytes(bitString);
+
+    if (algOid === '1.2.840.113549.1.1.1') {
+      const rsaSeq = decodeStrictDer(pubKeyBytes);
+      const rsaParts = rsaSeq ? getChildren(rsaSeq) : [];
+      const modulusBytes = rsaParts[0] ? getValueHexBytes(rsaParts[0]) : new Uint8Array(0);
+      const exponentBytes = rsaParts[1] ? getValueHexBytes(rsaParts[1]) : new Uint8Array(0);
+      const bitLen = getBitLengthFromPositiveInteger(modulusBytes);
+      let exponent = '';
+      if (exponentBytes.length && exponentBytes.length <= 6) {
+        let eVal = 0n;
+        for (const b of exponentBytes) eVal = (eVal << 8n) | BigInt(b);
+        exponent = eVal.toString(10);
+      } else {
+        exponent = formatHexBytes(exponentBytes);
+      }
+
+      const trimmedModulus =
+        modulusBytes.length > 1 && modulusBytes[0] === 0x00 ? modulusBytes.subarray(1) : modulusBytes;
+
+      return {
+        algorithm: 'RSA',
+        algorithmOid: algOid,
+        size: bitLen ? `${bitLen} 位` : '未知',
+        exponent,
+        modulus: formatHexBytes(trimmedModulus),
+      };
+    }
+
+    if (algOid === '1.2.156.10197.1.301') {
+      return {
+        algorithm: 'SM2 (国密)',
+        algorithmOid: algOid,
+        size: '256 位',
+        curve: 'SM2 (sm2p256v1)',
+        curveOid: '1.2.156.10197.1.301',
+        publicKey: formatHexBytes(pubKeyBytes),
+      };
+    }
+
+    if (algOid === '1.2.840.10045.2.1') {
+      const curveOid =
+        paramBlock instanceof asn1js.ObjectIdentifier ? paramBlock.valueBlock.toString() : '';
+      const curve = CURVE_INFO[curveOid];
+      const isSm2Curve = curveOid === '1.2.156.10197.1.301';
+
+      return {
+        algorithm: isSm2Curve ? 'SM2 (国密)' : 'ECDSA / EC Public Key',
+        algorithmOid: algOid,
+        size: curve?.size || (pubKeyBytes.length ? `${pubKeyBytes.length * 8} 位` : '未知'),
+        curve: curve?.name || curveOid || '未知曲线',
+        curveOid: curveOid || undefined,
+        publicKey: formatHexBytes(pubKeyBytes),
+      };
+    }
+
+    if (algOid === '1.3.101.112' || algOid === '1.3.101.113') {
+      return {
+        algorithm: algOid === '1.3.101.112' ? 'Ed25519' : 'Ed448',
+        algorithmOid: algOid,
+        size: algOid === '1.3.101.112' ? '256 位' : '456 位',
+        publicKey: formatHexBytes(pubKeyBytes),
+      };
+    }
+
+    const meta = getOidMetadata(algOid, industry);
     return {
-      algorithm: algorithmName,
-      size,
-      ...keyDetails,
+      algorithm: meta.name || '未知',
+      algorithmOid: algOid || undefined,
+      size: pubKeyBytes.length ? `${pubKeyBytes.length * 8} 位` : '未知',
+      publicKey: formatHexBytes(pubKeyBytes),
     };
-  } catch (error) {
+  } catch {
     return {
       algorithm: '未知',
       size: '未知',
@@ -389,599 +1608,269 @@ function parsePublicKeyFromAsn1(publicKeyInfoAsn1: forge.asn1.Asn1, industry: In
   }
 }
 
-// 格式化十六进制（使用空格分隔，每两个字符一组）
-function formatHex(bytes: string): string {
-  const hex = forge.util.bytesToHex(bytes).toUpperCase();
-  return hex.match(/.{2}/g)?.join(' ') || '';
-}
+function calculateFingerprintsFromBytes(derBytes: Uint8Array) {
+  const binary = bytesToBinaryString(derBytes);
 
-// 格式化已有的十六进制字符串（添加空格分隔）
-function formatHexString(hexStr: string): string {
-  // 移除所有空格、冒号等分隔符
-  const cleanHex = hexStr.replace(/[\s:]/g, '').toUpperCase();
-  return cleanHex.match(/.{2}/g)?.join(' ') || '';
-}
-
-// 获取扩展名称
-function getExtensionName(oid: string, industry: IndustryType): string {
-  return getOidName(oid, industry);
-}
-
-// 解析扩展值
-function parseExtensionValue(oid: string, _name: string, extValueAsn1: forge.asn1.Asn1, industry: IndustryType): string {
-  try {
-    // OCTET STRING 包含实际的扩展值
-    const octets = (extValueAsn1 as any).value;
-
-    // 尝试将 OCTET STRING 解析为 ASN.1
-    let valueAsn1: forge.asn1.Asn1;
-    try {
-      valueAsn1 = forge.asn1.fromDer(octets);
-    } catch (e) {
-      // 如果无法解析为 ASN.1，返回十六进制
-      return `OID: ${oid}\n十六进制: ${formatHex(octets)}`;
-    }
-
-    // 根据扩展类型解析
-    switch (oid) {
-      case '2.5.29.15': // keyUsage
-        return parseKeyUsage(valueAsn1);
-
-      case '2.5.29.19': // basicConstraints
-        return parseBasicConstraints(valueAsn1);
-
-      case '2.5.29.14': // subjectKeyIdentifier
-        return parseKeyIdentifier(valueAsn1);
-
-      case '2.5.29.35': // authorityKeyIdentifier
-        return parseAuthorityKeyIdentifier(valueAsn1);
-
-      case '2.5.29.17': // subjectAltName
-        return parseSubjectAltName(valueAsn1);
-
-      case '2.5.29.37': // extKeyUsage
-        return parseExtKeyUsage(valueAsn1, industry);
-
-      default:
-        // 对于未知的扩展，尝试显示为字符串或十六进制
-        const valueStr = formatAsn1Value(valueAsn1);
-        return `OID: ${oid}\n${valueStr}`;
-    }
-  } catch (error) {
-    return `OID: ${oid}\n解析错误: ${(error as Error).message}`;
-  }
-}
-
-// 解析 keyUsage
-function parseKeyUsage(asn1: forge.asn1.Asn1): string {
-  try {
-    const bitString = (asn1 as any).value;
-    const usages = [];
-
-    // KeyUsage BIT STRING 的每一位代表一个用途
-    if (bitString.length > 0) {
-      const byte1 = bitString.charCodeAt(0);
-      if (byte1 & 0x80) usages.push('数字签名 (Digital Signature)');
-      if (byte1 & 0x40) usages.push('不可否认性 (Non Repudiation)');
-      if (byte1 & 0x20) usages.push('密钥加密 (Key Encipherment)');
-      if (byte1 & 0x10) usages.push('数据加密 (Data Encipherment)');
-      if (byte1 & 0x08) usages.push('密钥协商 (Key Agreement)');
-      if (byte1 & 0x04) usages.push('证书签名 (Key Cert Sign)');
-      if (byte1 & 0x02) usages.push('CRL 签名 (CRL Sign)');
-      if (byte1 & 0x01) usages.push('仅加密 (Encipher Only)');
-    }
-
-    if (bitString.length > 1) {
-      const byte2 = bitString.charCodeAt(1);
-      if (byte2 & 0x80) usages.push('仅解密 (Decipher Only)');
-    }
-
-    return usages.length > 0 ? usages.join('\n') : '未指定';
-  } catch (e) {
-    return '解析失败';
-  }
-}
-
-// 解析 basicConstraints
-function parseBasicConstraints(asn1: forge.asn1.Asn1): string {
-  try {
-    const seq = (asn1 as any).value;
-    let isCA = false;
-    let pathLen: number | undefined;
-
-    if (seq && seq.length > 0) {
-      // 第一个元素可能是 cA BOOLEAN
-      if (seq[0].type === forge.asn1.Type.BOOLEAN) {
-        isCA = seq[0].value.charCodeAt(0) !== 0;
-      }
-      // 第二个元素可能是 pathLenConstraint INTEGER
-      if (seq.length > 1 && seq[1].type === forge.asn1.Type.INTEGER) {
-        pathLen = parseInt(forge.util.bytesToHex(seq[1].value), 16);
-      }
-    }
-
-    let result = `CA: ${isCA ? '是' : '否'}`;
-    if (pathLen !== undefined) {
-      result += `\n路径长度限制: ${pathLen}`;
-    }
-    return result;
-  } catch (e) {
-    return '解析失败';
-  }
-}
-
-// 解析 subjectKeyIdentifier
-function parseKeyIdentifier(asn1: forge.asn1.Asn1): string {
-  try {
-    const value = (asn1 as any).value;
-
-    if (typeof value === 'string') {
-      return formatHex(value);
-    }
-
-    if (Array.isArray(value) && value.length > 0) {
-      return formatHex(value[0].value || value[0]);
-    }
-
-    return '无法解析该格式';
-  } catch (e) {
-    return `解析错误: ${(e as Error).message}`;
-  }
-}
-
-// 解析 authorityKeyIdentifier
-function parseAuthorityKeyIdentifier(asn1: forge.asn1.Asn1): string {
-  try {
-    const value = (asn1 as any).value;
-
-    if (Array.isArray(value)) {
-      const parts: string[] = [];
-
-      for (const item of value) {
-        const itemType = item.type;
-        const itemValue = item.value;
-
-        // keyIdentifier [0]
-        if (itemType === 0x80 || itemType === 0) {
-          parts.push(`Key ID: ${formatHex(itemValue)}`);
-        }
-        // authorityCertIssuer [1]
-        else if (itemType === 0x81 || itemType === 1) {
-          parts.push(`Issuer: [复杂结构]`);
-        }
-        // authorityCertSerialNumber [2]
-        else if (itemType === 0x82 || itemType === 2) {
-          parts.push(`Serial: ${formatHex(itemValue)}`);
-        }
-      }
-
-      return parts.length > 0 ? parts.join('\n') : formatHex(value[0]?.value || '');
-    }
-
-    if (typeof value === 'string') {
-      return formatHex(value);
-    }
-
-    return '无法解析该格式';
-  } catch (e) {
-    return `解析错误: ${(e as Error).message}`;
-  }
-}
-
-// 解析 subjectAltName
-function parseSubjectAltName(asn1: forge.asn1.Asn1): string {
-  try {
-    const altNames: string[] = [];
-    const seq = (asn1 as any).value;
-
-    if (seq) {
-      for (const item of seq) {
-        const type = item.type;
-        const value = item.value;
-
-        switch (type) {
-          case 0x82: // dNSName [2]
-            altNames.push(`DNS: ${value}`);
-            break;
-          case 0x87: // iPAddress [7]
-            if (value.length === 4) {
-              const ip = Array.from(value).map((b: any) => b.charCodeAt(0)).join('.');
-              altNames.push(`IP: ${ip}`);
-            } else if (value.length === 16) {
-              // IPv6
-              altNames.push(`IP: [IPv6]`);
-            }
-            break;
-          case 0x86: // uniformResourceIdentifier [6]
-            altNames.push(`URI: ${value}`);
-            break;
-          default:
-            altNames.push(`Type ${type}: ${value}`);
-        }
-      }
-    }
-
-    return altNames.length > 0 ? altNames.join('\n') : '无';
-  } catch (e) {
-    return '解析失败';
-  }
-}
-
-// 解析 extKeyUsage
-function parseExtKeyUsage(asn1: forge.asn1.Asn1, industry: IndustryType): string {
-  try {
-    const usages: string[] = [];
-    const seq = (asn1 as any).value;
-
-    if (seq) {
-      for (const item of seq) {
-        const oid = forge.asn1.derToOid(item.value);
-        usages.push(getOidName(oid, industry));
-      }
-    }
-
-    return usages.length > 0 ? usages.join('\n') : '未指定';
-  } catch (e) {
-    return '解析失败';
-  }
-}
-
-// 格式化 ASN.1 值（通用）
-function formatAsn1Value(asn1: forge.asn1.Asn1): string {
-  try {
-    const type = (asn1 as any).type;
-    const value = (asn1 as any).value;
-
-    if (type === forge.asn1.Type.SEQUENCE && Array.isArray(value)) {
-      const items: string[] = [];
-      for (let i = 0; i < Math.min(value.length, 10); i++) {
-        const item = value[i];
-        const itemType = item.type;
-        const itemValue = item.value;
-
-        if (itemType === forge.asn1.Type.PRINTABLESTRING ||
-          itemType === forge.asn1.Type.UTF8 ||
-          itemType === forge.asn1.Type.IA5STRING) {
-          items.push(`[${i}] 字符串: ${itemValue}`);
-        } else if (itemType === forge.asn1.Type.INTEGER) {
-          items.push(`[${i}] 整数: ${formatHex(itemValue)}`);
-        } else if (itemType === forge.asn1.Type.OCTETSTRING) {
-          items.push(`[${i}] 八位组: ${formatHex(itemValue)}`);
-        } else if (itemType === forge.asn1.Type.OID) {
-          try {
-            const oid = forge.asn1.derToOid(itemValue);
-            items.push(`[${i}] OID: ${oid}`);
-          } catch (e) {
-            items.push(`[${i}] OID: 无法解析`);
-          }
-        } else {
-          items.push(`[${i}] 类型 ${itemType}`);
-        }
-      }
-
-      if (value.length > 10) {
-        items.push('...(更多项目)');
-      }
-
-      return items.length > 0 ? items.join('\n') : `SEQUENCE (${value.length} 项)`;
-    } else if (type === forge.asn1.Type.OCTETSTRING) {
-      return `十六进制: ${formatHex(value)}`;
-    } else if (type === forge.asn1.Type.PRINTABLESTRING ||
-      type === forge.asn1.Type.UTF8 ||
-      type === forge.asn1.Type.IA5STRING) {
-      return `字符串: ${value}`;
-    } else if (type === forge.asn1.Type.INTEGER) {
-      return `整数: ${formatHex(value)}`;
-    } else if (type === forge.asn1.Type.BOOLEAN) {
-      return `布尔: ${value.charCodeAt(0) !== 0}`;
-    } else if (type === forge.asn1.Type.OID) {
-      try {
-        const oid = forge.asn1.derToOid(value);
-        return `OID: ${oid}`;
-      } catch (e) {
-        return `OID: 无法解析`;
-      }
-    } else {
-      return `类型 ${type}: ${formatHex(value)}`;
-    }
-  } catch (e) {
-    return '无法格式化';
-  }
-}
-
-// 获取曲线名称
-function getCurveName(oid: string): string {
-  const curves: Record<string, string> = {
-    '1.2.840.10045.3.1.7': 'P-256 (secp256r1)',
-    '1.3.132.0.34': 'P-384 (secp384r1)',
-    '1.3.132.0.35': 'P-521 (secp521r1)',
-    '1.2.156.10197.1.301': 'SM2',
-  };
-  return curves[oid] || oid;
-}
-
-// 获取曲线大小
-function getCurveSize(oid: string): string {
-  const sizes: Record<string, string> = {
-    '1.2.840.10045.3.1.7': '256 位',
-    '1.3.132.0.34': '384 位',
-    '1.3.132.0.35': '521 位',
-    '1.2.156.10197.1.301': '256 位',
-  };
-  return sizes[oid] || '未知';
-}
-
-// 从 DER 计算指纹
-function calculateFingerprintsFromDer(der: string) {
   const md5 = forge.md.md5.create();
-  md5.update(der);
+  md5.update(binary);
 
   const sha1 = forge.md.sha1.create();
-  sha1.update(der);
+  sha1.update(binary);
 
   const sha256 = forge.md.sha256.create();
-  sha256.update(der);
+  sha256.update(binary);
+
+  const toHex = (digest: forge.util.ByteStringBuffer) => {
+    const raw = digest.getBytes();
+    const arr = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+    return formatHexBytes(arr);
+  };
 
   return {
-    md5: formatHex(md5.digest().getBytes()),
-    sha1: formatHex(sha1.digest().getBytes()),
-    sha256: formatHex(sha256.digest().getBytes()),
+    md5: toHex(md5.digest()),
+    sha1: toHex(sha1.digest()),
+    sha256: toHex(sha256.digest()),
   };
 }
 
-// 提取证书详细信息（标准 RSA 证书）
-function extractCertificateInfo(cert: forge.pki.Certificate, _asn1?: forge.asn1.Asn1, industry: IndustryType = 'standard'): CertificateInfo {
-  // 解析 Distinguished Name
-  const parseDistinguishedName = (name: forge.pki.CertificateField[]): Record<string, string> => {
-    const result: Record<string, string> = {};
-    name.forEach((attr) => {
-      const shortName = attr.shortName || attr.name;
-      let value = attr.value;
+function decodeInputToDerBytes(input: string): Uint8Array {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new Error('请输入证书内容');
+  }
 
-      // 尝试将字节字符串解码为 UTF-8（如果需要）
-      try {
-        if (typeof value === 'string') {
-          let hasMultibyte = false;
-          for (let i = 0; i < value.length; i++) {
-            if (value.charCodeAt(i) >= 192) {
-              hasMultibyte = true;
-              break;
-            }
-          }
+  // 1. PEM 格式
+  const pemMatch = trimmed.match(
+    /-----BEGIN (?:[A-Z0-9 ]*CERTIFICATE)-----([\s\S]*?)-----END (?:[A-Z0-9 ]*CERTIFICATE)-----/
+  );
+  if (pemMatch) {
+    return base64ToBytes(pemMatch[1]);
+  }
 
-          if (hasMultibyte) {
-            const bytes = new Uint8Array(value.length);
-            for (let i = 0; i < value.length; i++) {
-              bytes[i] = value.charCodeAt(i);
-            }
-            const decoder = new TextDecoder('utf-8');
-            value = decoder.decode(bytes);
-          }
-        }
-      } catch (decodeError) {
-        // 如果解码失败，保持原值
-      }
-
-      if (shortName) result[shortName] = typeof value === 'string' ? value : String(value ?? '');
-    });
-    return result;
-  };
-
-  // 解析公钥
-  const parsePublicKey = (publicKey: forge.pki.PublicKey, cert: forge.pki.Certificate) => {
-    const keyInfo: CertificateInfo['publicKey'] = {
-      algorithm: '',
-      size: '',
-    };
-
-    try {
-      if ('n' in publicKey && 'e' in publicKey) {
-        // RSA 密钥
-        keyInfo.algorithm = 'RSA';
-        keyInfo.size = `${(publicKey as forge.pki.rsa.PublicKey).n.bitLength()} 位`;
-        keyInfo.exponent = (publicKey as forge.pki.rsa.PublicKey).e.toString(10);
-        const modulusHex = (publicKey as forge.pki.rsa.PublicKey).n.toString(16).toUpperCase();
-        keyInfo.modulus = formatHexString(modulusHex);
-      } else {
-        // 其他类型（EC、SM2 等）
-        // 尝试从证书 ASN.1 中提取
-        const oid = (cert as any).publicKey?.oid || (publicKey as any).oid;
-        if (oid) {
-          keyInfo.algorithm = getOidName(oid, industry);
-        } else {
-          keyInfo.algorithm = '未知';
-        }
-        keyInfo.size = '未知';
-      }
-    } catch (error) {
-      keyInfo.algorithm = '未知';
-      keyInfo.size = '未知';
+  // 2. 优先判断 DER HEX（常见以 30 开头且全为偶数字节十六进制，防止被误判为 Base64）
+  const hexCandidate = trimmed.replace(/^0x/i, '').replace(/[\s:-]/g, '');
+  if (
+    hexCandidate.length >= 20 &&
+    hexCandidate.length % 2 === 0 &&
+    /^[0-9a-fA-F]+$/.test(hexCandidate) &&
+    hexCandidate.toLowerCase().startsWith('30')
+  ) {
+    const hexBytes = hexToBytes(hexCandidate);
+    if (decodeStrictDer(hexBytes)) {
+      return hexBytes;
     }
+  }
 
-    return keyInfo;
-  };
-
-  // 解析扩展
-  const parseExtensions = (extensions: any[]): CertificateInfo['extensions'] => {
-    return extensions.map((ext) => {
-      let value = '';
-
-      try {
-        if (ext.name === 'subjectAltName') {
-          const altNames = (ext as any).altNames || [];
-          value = altNames.map((altName: any) => {
-            if (altName.type === 2) return `DNS: ${altName.value}`;
-            if (altName.type === 7) return `IP: ${altName.ip}`;
-            if (altName.type === 6) return `URI: ${altName.value}`;
-            return `${altName.type}: ${altName.value}`;
-          }).join('\n');
-        } else if (ext.name === 'keyUsage') {
-          const keyUsage = ext as any;
-          const usages = [];
-          if (keyUsage.digitalSignature) usages.push('数字签名');
-          if (keyUsage.nonRepudiation) usages.push('不可否认性');
-          if (keyUsage.keyEncipherment) usages.push('密钥加密');
-          if (keyUsage.dataEncipherment) usages.push('数据加密');
-          if (keyUsage.keyAgreement) usages.push('密钥协商');
-          if (keyUsage.keyCertSign) usages.push('证书签名');
-          if (keyUsage.cRLSign) usages.push('CRL 签名');
-          if (keyUsage.encipherOnly) usages.push('仅加密');
-          if (keyUsage.decipherOnly) usages.push('仅解密');
-          value = usages.join(', ');
-        } else if (ext.name === 'extKeyUsage') {
-          const extKeyUsage = (ext as any);
-          const usages = [];
-          if (extKeyUsage.serverAuth) usages.push('服务器身份验证');
-          if (extKeyUsage.clientAuth) usages.push('客户端身份验证');
-          if (extKeyUsage.codeSigning) usages.push('代码签名');
-          if (extKeyUsage.emailProtection) usages.push('电子邮件保护');
-          if (extKeyUsage.timeStamping) usages.push('时间戳');
-          value = usages.join(', ');
-        } else if (ext.name === 'basicConstraints') {
-          const bc = ext as any;
-          value = `CA: ${bc.cA ? '是' : '否'}`;
-          if (bc.pathLenConstraint !== undefined) {
-            value += `, 路径长度: ${bc.pathLenConstraint}`;
-          }
-        } else if (ext.name === 'subjectKeyIdentifier') {
-          value = (ext as any).subjectKeyIdentifier || '';
-        } else if (ext.name === 'authorityKeyIdentifier') {
-          value = (ext as any).keyIdentifier || '';
-        } else {
-          value = JSON.stringify(ext, null, 2);
-        }
-      } catch (e) {
-        value = ext.value || JSON.stringify(ext);
+  // 3. Base64 格式（无 PEM 头尾）
+  if (/^[A-Za-z0-9+/=\s]+$/.test(trimmed)) {
+    try {
+      const b64Bytes = base64ToBytes(trimmed);
+      if (decodeStrictDer(b64Bytes)) {
+        return b64Bytes;
       }
+    } catch {
+      // Fallback to HEX below
+    }
+  }
 
-      const oid = ext.id;
-      let name = ext.name;
+  // 4. 兜底 HEX
+  if (hexCandidate.length >= 4 && hexCandidate.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(hexCandidate)) {
+    return hexToBytes(hexCandidate);
+  }
 
-      // 优先使用行业映射的名称
-      if (oid && INDUSTRY_OID_MAPS[industry]?.[oid]) {
-        name = INDUSTRY_OID_MAPS[industry][oid];
-      } else if (!name && oid) {
-        name = getOidName(oid, industry);
-      } else if (!name) {
-        name = 'Unknown';
-      }
+  throw new Error('无法识别的证书格式。请输入 PEM、Base64 或 HEX 格式的证书');
+}
 
-      return {
-        name,
-        critical: ext.critical || false,
-        value,
-      };
-    });
-  };
+function extractCertificateInfoFromDerBytes(
+  derBytes: Uint8Array,
+  industry: IndustryType = 'standard'
+): CertificateInfo {
+  const parsed = asn1js.fromBER(toArrayBuffer(derBytes));
+  if (parsed.offset === -1 || parsed.result.error) {
+    throw new Error('无效的 ASN.1 DER 证书结构');
+  }
 
-  // 计算指纹
-  const calculateFingerprints = (cert: forge.pki.Certificate) => {
-    const der = forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes();
+  const rootChildren = getChildren(parsed.result);
+  if (rootChildren.length < 3 || !(rootChildren[0] instanceof asn1js.Sequence)) {
+    throw new Error('不是有效的 X.509 证书结构');
+  }
 
-    const md5 = forge.md.md5.create();
-    md5.update(der);
+  const tbsChildren = getChildren(rootChildren[0]);
+  if (tbsChildren.length < 6) {
+    throw new Error('TBSCertificate 字段不完整');
+  }
 
-    const sha1 = forge.md.sha1.create();
-    sha1.update(der);
+  let idx = 0;
+  let version = 0;
+  if (tbsChildren[0].idBlock.tagClass === 3 && tbsChildren[0].idBlock.tagNumber === 0) {
+    const verInt = getChildren(tbsChildren[0])[0];
+    if (verInt instanceof asn1js.Integer) {
+      version = verInt.valueBlock.valueDec;
+    }
+    idx = 1;
+  }
 
-    const sha256 = forge.md.sha256.create();
-    sha256.update(der);
+  const serialBlock = tbsChildren[idx++];
+  const sigAlgBlock = tbsChildren[idx++];
+  const issuerBlock = tbsChildren[idx++];
+  const validityBlock = tbsChildren[idx++];
+  const subjectBlock = tbsChildren[idx++];
+  const spkiBlock = tbsChildren[idx++];
 
-    return {
-      md5: formatHex(md5.digest().getBytes()),
-      sha1: formatHex(sha1.digest().getBytes()),
-      sha256: formatHex(sha256.digest().getBytes()),
-    };
-  };
+  if (!serialBlock || !sigAlgBlock || !issuerBlock || !validityBlock || !subjectBlock || !spkiBlock) {
+    throw new Error('证书核心字段缺失');
+  }
 
-  // 获取原始格式
-  const getRawFormats = (cert: forge.pki.Certificate) => {
-    const pem = forge.pki.certificateToPem(cert);
-    const asn1 = forge.pki.certificateToAsn1(cert);
-    const der = forge.asn1.toDer(asn1).getBytes();
-    const derHex = forge.util.bytesToHex(der).toUpperCase();
+  const serialNumber = formatSerialBytes(getValueHexBytes(serialBlock));
 
-    return {
-      pem,
-      der: derHex,
-    };
-  };
+  const sigAlgChildren = getChildren(sigAlgBlock);
+  const signatureAlgorithmOid =
+    sigAlgChildren[0] instanceof asn1js.ObjectIdentifier ? sigAlgChildren[0].valueBlock.toString() : '';
+  const signatureAlgorithm = signatureAlgorithmOid
+    ? getOidMetadata(signatureAlgorithmOid, industry).name
+    : '未知';
 
-  const issuer = parseDistinguishedName(cert.issuer.attributes);
-  const subject = parseDistinguishedName(cert.subject.attributes);
-  const publicKey = parsePublicKey(cert.publicKey, cert);
-  const extensions = parseExtensions(cert.extensions || []);
+  const { map: issuer, entries: issuerEntries } = parseDistinguishedNameEntries(issuerBlock, industry);
+  const { map: subject, entries: subjectEntries } = parseDistinguishedNameEntries(subjectBlock, industry);
 
-  // 扫描 Subject 和 Issuer 中的行业特定 OID，并添加到扩展列表中
+  const validityChildren = getChildren(validityBlock);
+  const validFrom = validityChildren[0] ? parseAsn1TimeBlock(validityChildren[0]).toISOString() : new Date(0).toISOString();
+  const validTo = validityChildren[1] ? parseAsn1TimeBlock(validityChildren[1]).toISOString() : new Date(0).toISOString();
+
+  const publicKey = parsePublicKeyBlock(spkiBlock, industry);
+
+  const extensions: CertificateExtension[] = [];
+
+  // 扫描行业特定 OID（来自 Subject / Issuer DN）
   const industryMap = INDUSTRY_OID_MAPS[industry];
-  if (industry && industry !== 'standard' && industryMap) {
-    const addIndustryOids = (attrs: forge.pki.CertificateField[]) => {
-      if (!attrs) return;
-      attrs.forEach((attr) => {
-        const oid = attr.type;
-        if (oid && industryMap[oid]) {
-          let value = attr.value;
-          // 尝试解码值（与 parseDistinguishedName 逻辑一致）
-          try {
-            if (typeof value === 'string') {
-              let hasMultibyte = false;
-              for (let i = 0; i < value.length; i++) {
-                if (value.charCodeAt(i) >= 192) {
-                  hasMultibyte = true;
-                  break;
-                }
-              }
-              if (hasMultibyte) {
-                const bytes = new Uint8Array(value.length);
-                for (let i = 0; i < value.length; i++) {
-                  bytes[i] = value.charCodeAt(i);
-                }
-                const decoder = new TextDecoder('utf-8');
-                value = decoder.decode(bytes);
-              }
-            }
-          } catch (e) {
-            // 忽略解码错误
-          }
-
+  if (industry !== 'standard' && industryMap) {
+    const appendIndustryEntries = (entries: CertificateDnEntry[], source: 'subject' | 'issuer') => {
+      for (const entry of entries) {
+        if (industryMap[entry.oid]) {
           extensions.push({
-            name: industryMap[oid],
+            oid: entry.oid,
+            name: industryMap[entry.oid],
+            description: `${source === 'subject' ? '使用者' : '颁发者'} DN 中的行业 OID`,
             critical: false,
-            value: value as string,
+            source,
+            value: entry.value,
+            summary: entry.value,
+            fields: [
+              { label: '来源', value: source === 'subject' ? '使用者 (Subject)' : '颁发者 (Issuer)' },
+              { label: '值', value: entry.value },
+            ],
+            rawHex: entry.rawHex,
           });
         }
-      });
+      }
     };
-
-    addIndustryOids(cert.subject.attributes);
-    addIndustryOids(cert.issuer.attributes);
+    appendIndustryEntries(subjectEntries, 'subject');
+    appendIndustryEntries(issuerEntries, 'issuer');
   }
-  const fingerprints = calculateFingerprints(cert);
-  const raw = getRawFormats(cert);
 
-  // 获取签名算法名称
-  const sigAlgOid = (cert as any).signatureOid || cert.siginfo?.algorithmOid || '未知';
-  const signatureAlgorithm = getOidName(sigAlgOid, industry);
+  // 查找 [3] EXPLICIT Extensions（正确跳过可能存在的 [1] issuerUniqueID / [2] subjectUniqueID）
+  for (let i = idx; i < tbsChildren.length; i++) {
+    const field = tbsChildren[i];
+    if (field.idBlock.tagClass === 3 && field.idBlock.tagNumber === 3) {
+      const extsSeq = getChildren(field)[0];
+      if (!extsSeq) continue;
+
+      for (const ext of getChildren(extsSeq)) {
+        try {
+          const extParts = getChildren(ext);
+          if (extParts.length < 2 || !(extParts[0] instanceof asn1js.ObjectIdentifier)) continue;
+
+          const extOid = extParts[0].valueBlock.toString();
+          let critical = false;
+          let extValueBlock = extParts[extParts.length - 1];
+
+          if (extParts.length >= 3 && extParts[1] instanceof asn1js.Boolean) {
+            critical = extParts[1].valueBlock.value;
+            extValueBlock = extParts[2];
+          }
+
+          const rawBytes = getValueHexBytes(extValueBlock);
+          extensions.push(parseExtension(extOid, critical, rawBytes, industry));
+        } catch {
+          // Skip malformed single extension without failing whole cert
+        }
+      }
+    }
+  }
+
+  const signatureBlock = rootChildren[2];
+  const signatureHex = signatureBlock ? formatHexBytes(getValueHexBytes(signatureBlock)) : undefined;
+  const fingerprints = calculateFingerprintsFromBytes(derBytes);
+  const base64Body = bytesToBase64(derBytes).match(/.{1,64}/g)?.join('\n') || '';
+  const pem = `-----BEGIN CERTIFICATE-----\n${base64Body}\n-----END CERTIFICATE-----`;
+  const derHex = bytesToHexCompact(derBytes);
 
   return {
-    version: `V${cert.version + 1}`,
-    serialNumber: cert.serialNumber.toUpperCase(),
+    version: `V${version + 1}`,
+    serialNumber,
     signatureAlgorithm,
+    signatureAlgorithmOid,
     issuer,
+    issuerEntries,
     subject,
-    validFrom: cert.validity.notBefore.toISOString(),
-    validTo: cert.validity.notAfter.toISOString(),
+    subjectEntries,
+    validFrom,
+    validTo,
     publicKey,
     extensions,
+    signatureHex,
     fingerprints,
-    raw,
+    raw: {
+      pem,
+      der: derHex,
+    },
   };
+}
+
+// 解析输入的证书（支持 PEM / Base64 / HEX 格式）
+export function parseCertificate(input: string, industry: IndustryType = 'standard'): CertificateInfo {
+  try {
+    const derBytes = decodeInputToDerBytes(input);
+    return extractCertificateInfoFromDerBytes(derBytes, industry);
+  } catch (error: any) {
+    throw new Error(`证书解析失败: ${error?.message || String(error)}`);
+  }
+}
+
+// 从文件解析证书（兼容二进制 DER 及 PEM / Base64 / HEX 文本证书）
+export async function parseCertificateFromFile(
+  file: File,
+  industry: IndustryType = 'standard'
+): Promise<CertificateInfo> {
+  const arrayBuffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+
+  // 如果看起来像二进制 DER（以 0x30 开头），优先直接按 DER 解析
+  if (bytes.length > 0 && bytes[0] === 0x30) {
+    try {
+      return extractCertificateInfoFromDerBytes(bytes, industry);
+    } catch {
+      // Fallback to text decoding below
+    }
+  }
+
+  try {
+    const text = new TextDecoder('utf-8').decode(bytes);
+    return parseCertificate(text, industry);
+  } catch (textError: any) {
+    try {
+      return extractCertificateInfoFromDerBytes(bytes, industry);
+    } catch {
+      throw new Error(`证书文件解析失败: ${textError?.message || String(textError)}`);
+    }
+  }
 }
 
 // 格式化 Distinguished Name
 export function formatDistinguishedName(dn: Record<string, string>): string {
   const order = ['CN', 'OU', 'O', 'L', 'ST', 'C'];
-  const parts = [];
+  const parts: string[] = [];
 
   for (const key of order) {
     if (dn[key]) {
@@ -989,7 +1878,6 @@ export function formatDistinguishedName(dn: Record<string, string>): string {
     }
   }
 
-  // 添加其他字段
   for (const [key, value] of Object.entries(dn)) {
     if (!order.includes(key)) {
       parts.push(`${key}=${value}`);
