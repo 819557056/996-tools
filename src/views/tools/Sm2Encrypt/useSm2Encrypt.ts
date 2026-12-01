@@ -1,21 +1,41 @@
-import { ref } from 'vue';
-import { materialToHex, type InputEncoding } from '@/utils/crypto/material-format';
+import { ref, computed } from 'vue';
+import { bytesToHex, decodeMaterial, type InputEncoding } from '@/utils/crypto/material-format';
 import { sm2 } from 'sm-crypto';
 import { convertRawCipherToAsn1, convertAsn1ToRawCipher, Sm2Asn1Error } from '@/utils/crypto/asn1/sm2';
+import {
+  decodeUtf8Strict,
+  extractSm2CipherHexForDecrypt,
+  generateCsprngSm2KeyPair,
+  normalizeSm2PrivateKey,
+  normalizeSm2PublicKey,
+} from '@/utils/crypto/sm2-key-utils';
 
 export default function useSm2Encrypt() {
-  // 密钥管理
   const publicKey = ref('');
   const privateKey = ref('');
 
-  // 生成密钥对
   function generateKeyPair() {
-    const keypair = sm2.generateKeyPairHex();
+    const keypair = generateCsprngSm2KeyPair();
     publicKey.value = keypair.publicKey;
     privateKey.value = keypair.privateKey;
   }
 
-  // 加密/解密
+  const normalizedPublicKey = computed(() => {
+    try {
+      return publicKey.value.trim() ? normalizeSm2PublicKey(publicKey.value) : '';
+    } catch {
+      return publicKey.value;
+    }
+  });
+
+  const normalizedPrivateKey = computed(() => {
+    try {
+      return privateKey.value.trim() ? normalizeSm2PrivateKey(privateKey.value) : '';
+    } catch {
+      return privateKey.value;
+    }
+  });
+
   const cipherMode = ref<0 | 1>(1); // 1: C1C3C2 (新标准), 0: C1C2C3 (旧标准)
   const outputFormat = ref<'hex' | 'asn1'>('hex');
 
@@ -28,22 +48,6 @@ export default function useSm2Encrypt() {
   const decryptOutput = ref('');
   const decryptError = ref('');
 
-  // 辅助函数
-  function hexToUint8Array(hex: string): Uint8Array {
-    const clean = hex.replace(/[^0-9a-fA-F]/g, '');
-    if (clean.length % 2 !== 0) throw new Error('Hex string length must be even');
-    const bytes = new Uint8Array(clean.length / 2);
-    for (let i = 0; i < clean.length; i += 2) {
-      bytes[i / 2] = parseInt(clean.substr(i, 2), 16);
-    }
-    return bytes;
-  }
-
-  function uint8ArrayToHex(bytes: Uint8Array): string {
-    return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-  }
-
-  // 执行加密
   function doEncrypt() {
     encryptError.value = '';
     try {
@@ -56,29 +60,29 @@ export default function useSm2Encrypt() {
         return;
       }
 
-      const rawHex = sm2.doEncrypt(encryptInput.value, publicKey.value.trim(), cipherMode.value);
+      const pubHex = normalizeSm2PublicKey(publicKey.value);
+      const rawHex = sm2.doEncrypt(encryptInput.value, pubHex, cipherMode.value);
 
       if (outputFormat.value === 'asn1') {
-        // sm-crypto omits the uncompressed-point marker; the DER adapter requires it.
-        const rawBytes = hexToUint8Array(`04${rawHex}`);
+        const rawBytes = decodeMaterial(`04${rawHex}`, 'hex');
         const asn1Der = convertRawCipherToAsn1(rawBytes, cipherMode.value === 1 ? 'C1C3C2' : 'C1C2C3');
-        encryptOutput.value = uint8ArrayToHex(asn1Der);
+        encryptOutput.value = bytesToHex(asn1Der);
       } else {
         encryptOutput.value = rawHex;
       }
-    }
-    catch (error: unknown) {
+    } catch (error: unknown) {
+      encryptOutput.value = '';
       if (error instanceof Sm2Asn1Error) {
-         encryptError.value = `ASN.1 编码错误: ${error.message}`;
+        encryptError.value = `ASN.1 编码错误: ${error.message}`;
       } else {
-         encryptError.value = `加密失败: ${(error as Error).message}`;
+        encryptError.value = `加密失败: ${(error as Error).message}`;
       }
     }
   }
 
-  // 执行解密
   function doDecrypt() {
     decryptError.value = '';
+    decryptOutput.value = '';
     try {
       if (!privateKey.value.trim()) {
         decryptError.value = '请先生成或输入私钥';
@@ -89,34 +93,32 @@ export default function useSm2Encrypt() {
         return;
       }
 
-      let inputHex = materialToHex(decryptInput.value, decryptEncoding.value);
+      const privHex = normalizeSm2PrivateKey(privateKey.value);
+      const inputBytes = decodeMaterial(decryptInput.value, decryptEncoding.value);
+      const modeName = cipherMode.value === 1 ? 'C1C3C2' : 'C1C2C3';
+      const cipherHex = extractSm2CipherHexForDecrypt(
+        inputBytes,
+        modeName,
+        convertAsn1ToRawCipher,
+        outputFormat.value === 'asn1',
+      );
 
-      // 尝试自动检测是否为 ASN.1 格式（严格校验）
-      try {
-        const inputBytes = hexToUint8Array(inputHex);
-        // ASN.1 SEQUENCE tag is 0x30
-        if (inputBytes.length > 0 && inputBytes[0] === 0x30) {
-          // 尝试完整解码并校验 schema
-          const rawBytes = convertAsn1ToRawCipher(inputBytes, cipherMode.value === 1 ? 'C1C3C2' : 'C1C2C3');
-          inputHex = uint8ArrayToHex(rawBytes.subarray(1));
-        }
-      } catch (e) {
-        // 如果 ASN.1 解码失败，继续作为普通 hex 处理
-        // 不抛出错误，让 sm2.doDecrypt 处理
+      const decryptedBytes = sm2.doDecrypt(cipherHex, privHex, cipherMode.value, { output: 'array' }) as unknown as number[];
+      if (!Array.isArray(decryptedBytes) || decryptedBytes.length === 0) {
+        throw new Error('密文 MAC 校验失败，请检查私钥、密文完整性或 C1C3C2/C1C2C3 模式');
       }
 
-      decryptOutput.value = sm2.doDecrypt(inputHex, privateKey.value.trim(), cipherMode.value);
-    }
-    catch (error: unknown) {
+      decryptOutput.value = decodeUtf8Strict(Uint8Array.from(decryptedBytes));
+    } catch (error: unknown) {
+      decryptOutput.value = '';
       if (error instanceof Sm2Asn1Error) {
-         decryptError.value = `ASN.1 解码错误: ${error.message}`;
+        decryptError.value = `ASN.1 解码错误: ${error.message}`;
       } else {
-         decryptError.value = `解密失败: ${(error as Error).message}`;
+        decryptError.value = `解密失败: ${(error as Error).message}`;
       }
     }
   }
 
-  // 复制加密结果到解密输入
   function copyToDecrypt() {
     if (encryptOutput.value && !encryptError.value) {
       decryptInput.value = encryptOutput.value;
@@ -127,6 +129,8 @@ export default function useSm2Encrypt() {
   return {
     publicKey,
     privateKey,
+    normalizedPublicKey,
+    normalizedPrivateKey,
     generateKeyPair,
     cipherMode,
     outputFormat,

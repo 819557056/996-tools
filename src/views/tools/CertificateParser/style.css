@@ -476,10 +476,11 @@
 }
 
 .asn-editor-gutter {
-  flex: none;
-  width: 44px;
-  height: 108px;
-  max-height: 280px;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 52px;
   margin: 0;
   padding: 12px 10px 12px 0;
   overflow: hidden;
@@ -498,7 +499,8 @@
   min-width: 0;
   height: 108px;
   min-height: 108px;
-  max-height: 280px;
+  max-height: 420px;
+  margin-left: 52px;
   resize: vertical;
   padding: 12px 16px;
   color: var(--asn-ink);

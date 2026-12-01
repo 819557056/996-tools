@@ -1,37 +1,48 @@
 import { createI18n } from 'vue-i18n'
 import messages from '@intlify/unplugin-vue-i18n/messages'
 
-// 获取浏览器语言
 function getBrowserLocale(): string {
-  const navigatorLocale = navigator.language
-  if (!navigatorLocale) {
-    return 'en'
+  if (typeof navigator === 'undefined' || !navigator.language) {
+    return 'zh'
   }
-  // 将 'zh-CN' 转换为 'zh'
-  return navigatorLocale.split('-')[0]
+  return navigator.language.split('-')[0]
 }
 
-// 从本地存储获取语言设置
 function getStoredLocale(): string | null {
-  return localStorage.getItem('locale')
+  try {
+    return localStorage.getItem('locale')
+  } catch {
+    return null
+  }
 }
 
-// 保存语言设置到本地存储
 function setStoredLocale(locale: string): void {
-  localStorage.setItem('locale', locale)
+  try {
+    localStorage.setItem('locale', locale)
+  } catch {
+    // Ignore storage write errors
+  }
 }
 
-// 确定初始语言
+function syncDocumentLang(locale: string): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
+  }
+}
+
 function getInitialLocale(): string {
   const stored = getStoredLocale()
   if (stored && ['en', 'zh'].includes(stored)) {
+    syncDocumentLang(stored)
     return stored
   }
   const browser = getBrowserLocale()
   if (['en', 'zh'].includes(browser)) {
+    syncDocumentLang(browser)
     return browser
   }
-  return 'zh' // 默认中文
+  syncDocumentLang('zh')
+  return 'zh'
 }
 
 export const i18n = createI18n({
@@ -42,17 +53,16 @@ export const i18n = createI18n({
   globalInjection: true,
 })
 
-// 导出一个辅助函数来改变语言
 export function setLocale(locale: string): void {
+  if (!['en', 'zh'].includes(locale)) return
   i18n.global.locale.value = locale
   setStoredLocale(locale)
+  syncDocumentLang(locale)
 }
 
-// 导出翻译函数
 export function translate(key: string): string {
   const hasKey = i18n.global.te(key)
   return hasKey ? i18n.global.t(key) : key
 }
 
-// 导出 i18n 实例供其他地方使用
 export default i18n

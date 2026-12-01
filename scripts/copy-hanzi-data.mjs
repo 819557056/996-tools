@@ -1,5 +1,5 @@
 import { cp, realpath } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 
 const publicDirectory = resolve('public')
 const generatedDataDirectory = resolve(publicDirectory, 'hanzi-strokes')
@@ -12,5 +12,12 @@ await cp(publicDirectory, outputDirectory, {
   recursive: true,
   filter: source => resolve(source) !== generatedDataDirectory,
 })
-await cp(dataDirectory, resolve(outputDirectory, 'hanzi-strokes'), { recursive: true })
+await cp(dataDirectory, resolve(outputDirectory, 'hanzi-strokes'), {
+  recursive: true,
+  filter: source => {
+    if (resolve(source) === dataDirectory) return true
+    const name = basename(source)
+    return name.endsWith('.json') || name === 'ARPHICPL.TXT'
+  },
+})
 console.log('Copied local Hanzi stroke data into dist/hanzi-strokes')

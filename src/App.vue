@@ -8,5 +8,7 @@
 <script setup lang="ts">
 import { RouterView } from 'vue-router'
 import ToastContainer from './components/ToastContainer.vue'
-</script>
+import { useThemeStore } from './stores/theme'
 
+useThemeStore()
+</script>

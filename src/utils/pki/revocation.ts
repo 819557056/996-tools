@@ -2,16 +2,31 @@ import * as a from 'asn1js'
 import * as p from 'pkijs'
 import { sm2 } from 'sm-crypto'
 import { bytesToHex, decodeMaterial } from '../crypto/material-format'
+import { Sm3Stream } from '../crypto/sm3-stream'
 import { O, algorithm, buf, certificate, der, inspectSubject, keyMatches, loadIdentity, name, readDsaSignature, schema, signatureAlgorithms, smPublic, verifyCertificate, type Identity } from './core'
 
 const NONCE = '1.3.6.1.5.5.7.48.1.2', BASIC = '1.3.6.1.5.5.7.48.1.1', OCSP_SIGNING = '1.3.6.1.5.5.7.3.9'
 const HASHES: Record<string, string> = { '1.3.14.3.2.26': 'SHA-1', '2.16.840.1.101.3.4.2.1': 'SHA-256' }
 const SCOPE = '仅验证导入材料，不查询在线状态或系统信任库 / Imported materials only; no online status or system trust lookup'
+const MAX_CRL_BYTES = 100 * 1024 * 1024
+const MAX_UI_CRL_ENTRIES = 10000
+
+// Standard GM/T 0003.5 SM2 curve constants a || b || gx || gy (128 bytes) for ZA calculation
+const SM2_CURVE_PARAMS = decodeMaterial(
+  'fffffffeffffffffffffffffffffffffffffffff00000000fffffffffffffffc' +
+  '28e9fa9e9d9f5e344d5a9e4bcf6509a7f39789f515ab8f92ddbcbd414d940e93' +
+  '32c4ae2c1f1981195f9904466a39c9948fe30bbff2660be1715a4589334c74c7' +
+  'bc3736a2f4f6779c59bdcee36b692153d0a9877cc62a474002df32e52139f0a0',
+  'hex',
+)
+
+const HEX_BYTE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
+
 type Status = 'good' | 'revoked' | 'unknown'
 export type RevocationMode = 'request-create' | 'request-inspect' | 'response-create' | 'response-verify' | 'crl-inspect' | 'crl-verify'
 export interface RevocationInput {
   mode: RevocationMode; target: string; issuer: string; responder: string; privateKey: string; password: string
-  request: string; response: string; crl: string; hashAlgorithm: 'SHA-1' | 'SHA-256'; nonce: boolean
+  request: string; response: string; crl: string; crlBytes?: Uint8Array; hashAlgorithm: 'SHA-1' | 'SHA-256'; nonce: boolean
   status: Status; thisUpdate: string; nextUpdate: string; revocationTime: string; reason: number; userId: string; certificateUserId?: string
 }
 export interface RevocationArtifact { label: string; kind: 'ocsp-request' | 'ocsp-response'; hex: string; filename: string }
@@ -20,8 +35,10 @@ export interface RevocationResult {
   crlInspection?: CrlInspection
   crlEntries?: { serial: string; revokedAt: string }[]
 }
+
 const fail = (message: string): never => { throw new Error(message) }
-const equal = (left: Uint8Array, right: Uint8Array) => bytesToHex(left) === bytesToHex(right)
+const equal = (left: Uint8Array, right: Uint8Array) =>
+  left.length === right.length && left.every((byte, idx) => byte === right[idx])
 const serial = (value: a.Integer) => bytesToHex(value.valueBlock.valueHexView).replace(/^(00)+(?=..)/, '')
 const date = (value: string | Date) => {
   const result = new Date(value)
@@ -30,6 +47,24 @@ const date = (value: string | Date) => {
   result.setUTCMilliseconds(0)
   return result
 }
+
+/** Compute 32-byte SM2 message digest e = SM3(ZA || M) via streaming SM3 without copying M. */
+function computeSm2DigestWithZa(message: Uint8Array, publicKeyHex: string, userId: string): Uint8Array {
+  const userIdBytes = new TextEncoder().encode(userId)
+  const entlBits = userIdBytes.length * 8
+  const entl = Uint8Array.of((entlBits >>> 8) & 0xff, entlBits & 0xff)
+  const pubBytes = decodeMaterial(publicKeyHex, 'hex')
+  const zaHex = new Sm3Stream()
+    .update(entl)
+    .update(userIdBytes)
+    .update(SM2_CURVE_PARAMS)
+    .update(pubBytes.subarray(1, 65))
+    .digest()
+  const zaBytes = decodeMaterial(zaHex, 'hex')
+  const eHex = new Sm3Stream().update(zaBytes).update(message).digest()
+  return decodeMaterial(eHex, 'hex')
+}
+
 function extensions(items: p.Extension[] = [], supported: string[] = []) {
   if (new Set(items.map(item => item.extnID)).size !== items.length) fail('包含重复扩展 / Duplicate extensions')
   if (items.some(item => item.critical && !supported.includes(item.extnID))) fail('存在不支持的关键扩展 / Unsupported critical extension')
@@ -148,22 +183,34 @@ export async function createOcspResponse(requestText: string, issuer: p.Certific
   } else await response.sign(identity.key!, 'SHA-256')
   return der(new p.OCSPResponse({ responseStatus: new a.Enumerated({ value: 0 }), responseBytes: new p.ResponseBytes({ responseType: BASIC, response: new a.OctetString({ valueHex: buf(der(response)) }) }) }))
 }
-async function verifySignature(data: Uint8Array, signature: a.BitString, algorithm: p.AlgorithmIdentifier, signer: p.Certificate, userId: string) {
-  if (signature.valueBlock.unusedBits) return false
-  if (algorithm.algorithmId === O.smSign) {
-    // sm-crypto's DER reader tolerates malformed tags; validate the container first.
-    try {
-      const value = schema(signature.valueBlock.valueHexView)
-      if (!(value instanceof a.Sequence) || value.valueBlock.value.length !== 2 || value.valueBlock.value.some(item => {
-        if (!(item instanceof a.Integer)) return true
-        const raw = item.valueBlock.valueHexView
-        return !raw.length || raw.length > 33 || !!(raw[0] & 0x80) || raw.length > 1 && raw[0] === 0 && !(raw[1] & 0x80)
-      })) return false
-    } catch { return false }
-    return sm2.doVerifySignature(Array.from(data), bytesToHex(signature.valueBlock.valueHexView), smPublic(signer.subjectPublicKeyInfo), { hash: true, der: true, userId })
-  }
-  return p.getCrypto(true).verifyWithPublicKey(buf(data), signature, signer.subjectPublicKeyInfo, algorithm)
+
+function dsaComponents(signature: Uint8Array, sm2Signature: boolean) {
+  const [r, s] = readDsaSignature(signature).map(hex => {
+    if (!sm2Signature) return hex
+    const padded = hex.padStart(64, '0')
+    if (padded.length > 64 || padded >= 'fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123') throw new Error('SM2 签名分量越界 / SM2 signature component out of range')
+    return padded
+  })
+  return { r, s }
 }
+
+async function verifySignature(data: Uint8Array, signature: a.BitString, sigAlg: p.AlgorithmIdentifier, signer: p.Certificate, userId: string) {
+  if (signature.valueBlock.unusedBits) return false
+  if (sigAlg.algorithmId === O.smSign) {
+    let parts: { r: string; s: string }
+    try {
+      parts = dsaComponents(signature.valueBlock.valueHexView, true)
+    } catch {
+      return false
+    }
+    const pubHex = smPublic(signer.subjectPublicKeyInfo)
+    const effectiveUserId = userId || '1234567812345678'
+    const digestBytes = computeSm2DigestWithZa(data, pubHex, effectiveUserId)
+    return sm2.doVerifySignature(Array.from(digestBytes), parts.r + parts.s, pubHex, { hash: false, der: false })
+  }
+  return p.getCrypto(true).verifyWithPublicKey(buf(data), signature, signer.subjectPublicKeyInfo, sigAlg)
+}
+
 async function responderMatches(value: unknown, cert: p.Certificate) {
   if (value instanceof p.RelativeDistinguishedNames) return value.isEqual(cert.subject)
   if (value instanceof a.OctetString) return equal(value.valueBlock.valueHexView, new Uint8Array(await crypto.subtle.digest('SHA-1', buf(cert.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView))))
@@ -203,24 +250,389 @@ export async function verifyOcspResponse(responseText: string, requestText: stri
     freshness: responses.every(item => item.nextUpdate) ? '已检查 nextUpdate / nextUpdate checked' : '无 nextUpdate 的响应无法确定新鲜度上限 / No freshness upper bound for responses without nextUpdate', scope: SCOPE,
     warning: '状态来自响应签发者；本工具生成的是用户指定状态的离线测试响应 / Status is asserted by the signer; this tool generates offline test responses with user-selected status' }
 }
-function parseCrl(text: string) {
-  const node = schema(decodeMaterial(text))
-  if (!(node instanceof a.Sequence) || node.valueBlock.value.length !== 3) throw new Error('需要 X.509 CRL 文件 / Expected an X.509 CRL')
-  return new p.CertificateRevocationList({ schema: node })
+
+// ============================================================================
+// Fast Zero-Allocation Definite-Length DER/BER CRL Parser
+// ============================================================================
+
+interface DerTlv {
+  tagByte: number
+  start: number
+  valueStart: number
+  end: number
 }
+
+function readDerTlv(bytes: Uint8Array, offset: number, boundary: number): DerTlv {
+  if (offset + 2 > boundary) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  const start = offset
+  const tagByte = bytes[offset++]
+  if ((tagByte & 0x1f) === 0x1f) fail('无效的 ASN.1 标签 / Invalid ASN.1 tag')
+  const lenByte = bytes[offset++]
+  let len = lenByte
+  if (lenByte >= 0x80) {
+    const width = lenByte & 0x7f
+    if (width === 0 || width > 4 || offset + width > boundary || bytes[offset] === 0) {
+      fail('无效的 ASN.1 DER 长度 / Invalid ASN.1 DER length')
+    }
+    len = 0
+    for (let i = 0; i < width; i++) len = len * 256 + bytes[offset++]
+    if (len < 128) fail('ASN.1 长度不是最小编码 / Non-minimal ASN.1 length')
+  }
+  const end = offset + len
+  if (end > boundary) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  return { tagByte, start, valueStart: offset, end }
+}
+
+function parseDigits(bytes: Uint8Array, pos: number, count: number): number {
+  let n = 0
+  for (let i = 0; i < count; i++) {
+    const d = bytes[pos + i] - 48
+    if (d < 0 || d > 9) fail('无效的 CRL 时间编码 / Invalid CRL time encoding')
+    n = n * 10 + d
+  }
+  return n
+}
+
+function parseDerTimeMs(bytes: Uint8Array, tlv: DerTlv): number {
+  const len = tlv.end - tlv.valueStart
+  const p = tlv.valueStart
+  if (tlv.tagByte === 0x17) {
+    // UTCTime: YYMMDDHHMMSSZ (13) or YYMMDDHHMMZ (11)
+    if ((len !== 13 && len !== 11) || bytes[tlv.end - 1] !== 90) {
+      fail('无效的 CRL UTCTime / Invalid CRL UTCTime')
+    }
+    const yy = parseDigits(bytes, p, 2)
+    const year = yy >= 50 ? 1900 + yy : 2000 + yy
+    const month = parseDigits(bytes, p + 2, 2)
+    const day = parseDigits(bytes, p + 4, 2)
+    const hour = parseDigits(bytes, p + 6, 2)
+    const minute = parseDigits(bytes, p + 8, 2)
+    const second = len === 13 ? parseDigits(bytes, p + 10, 2) : 0
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+      fail('无效的 CRL UTCTime / Invalid CRL UTCTime')
+    }
+    const ms = Date.UTC(year, month - 1, day, hour, minute, second)
+    if (!Number.isFinite(ms)) fail('无效的 CRL 时间 / Invalid CRL time')
+    return ms
+  }
+  if (tlv.tagByte === 0x18) {
+    // GeneralizedTime: YYYYMMDDHHMMSSZ (15) or with fractional seconds
+    if (len < 15 || bytes[tlv.end - 1] !== 90) {
+      fail('无效的 CRL GeneralizedTime / Invalid CRL GeneralizedTime')
+    }
+    const year = parseDigits(bytes, p, 4)
+    const month = parseDigits(bytes, p + 4, 2)
+    const day = parseDigits(bytes, p + 6, 2)
+    const hour = parseDigits(bytes, p + 8, 2)
+    const minute = parseDigits(bytes, p + 10, 2)
+    const second = parseDigits(bytes, p + 12, 2)
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+      fail('无效的 CRL GeneralizedTime / Invalid CRL GeneralizedTime')
+    }
+    const ms = Date.UTC(year, month - 1, day, hour, minute, second)
+    if (!Number.isFinite(ms)) fail('无效的 CRL 时间 / Invalid CRL time')
+    return ms
+  }
+  return fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`
+}
+
+function formatEpochIso(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}.000Z`
+}
+
+function serialHexFromDerInteger(bytes: Uint8Array, valueStart: number, end: number): string {
+  const rawLen = end - valueStart
+  if (rawLen === 0 || (bytes[valueStart] & 0x80) !== 0) {
+    fail('证书序号必须为非负整数 / Certificate serial must be non-negative')
+  }
+  if (rawLen > 1 && bytes[valueStart] === 0 && (bytes[valueStart + 1] & 0x80) === 0) {
+    fail('证书序号 DER 整数包含冗余前导零 / Non-minimal DER serial integer')
+  }
+  let start = valueStart
+  while (start < end - 1 && bytes[start] === 0) start++
+  let out = ''
+  for (let i = start; i < end; i++) {
+    out += HEX_BYTE[bytes[i]]
+  }
+  return out
+}
+
+interface ParsedFastCrl {
+  version: number
+  tbsView: Uint8Array
+  signature: p.AlgorithmIdentifier
+  signatureAlgorithm: p.AlgorithmIdentifier
+  signatureValue: a.BitString
+  issuer: p.RelativeDistinguishedNames
+  thisUpdate: Date
+  nextUpdate?: Date
+  crlExtensions: p.Extension[]
+  revokedSlice?: { valueStart: number; end: number; source: Uint8Array }
+}
+
+function parseFastCrl(crlInput: string | Uint8Array): ParsedFastCrl {
+  const bytes = crlInput instanceof Uint8Array ? crlInput : decodeMaterial(crlInput)
+  if (!bytes.length || bytes.length > MAX_CRL_BYTES) {
+    fail(`CRL 为空或超过 ${MAX_CRL_BYTES} 字节 / Empty CRL or larger than ${MAX_CRL_BYTES} bytes`)
+  }
+  const outer = readDerTlv(bytes, 0, bytes.length)
+  if (outer.tagByte !== 0x30 || outer.end !== bytes.length) {
+    fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  }
+
+  // Outer CertificateList: tbsCertList, signatureAlgorithm, signatureValue
+  const tbsTlv = readDerTlv(bytes, outer.valueStart, outer.end)
+  if (tbsTlv.tagByte !== 0x30) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  const sigAlgTlv = readDerTlv(bytes, tbsTlv.end, outer.end)
+  if (sigAlgTlv.tagByte !== 0x30) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  const sigValTlv = readDerTlv(bytes, sigAlgTlv.end, outer.end)
+  if (sigValTlv.tagByte !== 0x03 || sigValTlv.end !== outer.end) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+
+  const tbsView = bytes.subarray(tbsTlv.start, tbsTlv.end)
+  const signatureAlgorithm = new p.AlgorithmIdentifier({ schema: schema(bytes.subarray(sigAlgTlv.start, sigAlgTlv.end)) })
+  const sigValSchema = schema(bytes.subarray(sigValTlv.start, sigValTlv.end))
+  if (!(sigValSchema instanceof a.BitString)) fail('无效的签名 BIT STRING / Invalid signature BIT STRING')
+
+  // Walk TBSCertList header fields without parsing revokedCertificates into ASN.1 objects
+  let cursor = tbsTlv.valueStart
+  const tbsEnd = tbsTlv.end
+  if (cursor >= tbsEnd) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+
+  let version = 0
+  let current = readDerTlv(bytes, cursor, tbsEnd)
+  if (current.tagByte === 0x02) {
+    const vLen = current.end - current.valueStart
+    if (vLen === 0 || vLen > 4 || (bytes[current.valueStart] & 0x80) !== 0 || (vLen > 1 && bytes[current.valueStart] === 0)) {
+      fail('不支持的 CRL 版本 / Unsupported CRL version')
+    }
+    version = 0
+    for (let i = current.valueStart; i < current.end; i++) version = version * 256 + bytes[i]
+    cursor = current.end
+    current = readDerTlv(bytes, cursor, tbsEnd)
+  }
+
+  if (current.tagByte !== 0x30) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  const innerSig = new p.AlgorithmIdentifier({ schema: schema(bytes.subarray(current.start, current.end)) })
+  cursor = current.end
+
+  const issuerTlv = readDerTlv(bytes, cursor, tbsEnd)
+  if (issuerTlv.tagByte !== 0x30) fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+  const issuer = new p.RelativeDistinguishedNames({ schema: schema(bytes.subarray(issuerTlv.start, issuerTlv.end)) })
+  cursor = issuerTlv.end
+
+  const thisUpdateTlv = readDerTlv(bytes, cursor, tbsEnd)
+  const thisUpdate = new Date(parseDerTimeMs(bytes, thisUpdateTlv))
+  cursor = thisUpdateTlv.end
+
+  let nextUpdate: Date | undefined
+  let revokedSlice: { valueStart: number; end: number; source: Uint8Array } | undefined
+  let crlExtensions: p.Extension[] = []
+
+  if (cursor < tbsEnd) {
+    let next = readDerTlv(bytes, cursor, tbsEnd)
+    if (next.tagByte === 0x17 || next.tagByte === 0x18) {
+      nextUpdate = new Date(parseDerTimeMs(bytes, next))
+      cursor = next.end
+      next = cursor < tbsEnd ? readDerTlv(bytes, cursor, tbsEnd) : next
+    }
+    if (cursor < tbsEnd && next.tagByte === 0x30) {
+      revokedSlice = { valueStart: next.valueStart, end: next.end, source: bytes }
+      cursor = next.end
+      next = cursor < tbsEnd ? readDerTlv(bytes, cursor, tbsEnd) : next
+    }
+    if (cursor < tbsEnd && next.tagByte === 0xa0) {
+      const extSeq = new p.Extensions({ schema: schema(bytes.subarray(next.valueStart, next.end)) })
+      crlExtensions = extSeq.extensions
+      cursor = next.end
+    }
+    if (cursor !== tbsEnd) {
+      fail('需要 X.509 CRL 文件 / Expected an X.509 CRL')
+    }
+  }
+
+  return {
+    version,
+    tbsView,
+    signature: innerSig,
+    signatureAlgorithm,
+    signatureValue: sigValSchema as a.BitString,
+    issuer,
+    thisUpdate,
+    nextUpdate,
+    crlExtensions,
+    revokedSlice,
+  }
+}
+
+interface ScannedRevokedData {
+  revokedCount: number
+  entries?: { serial: string; revokedAt: string }[]
+  matchedTarget?: { revocationTime: string; reason?: number }
+}
+
+// Fast 3-byte OID matching inside DER OID value:
+// 2.5.29.21 (reasonCode)        = 55 1d 15
+// 2.5.29.24 (invalidityDate)    = 55 1d 18
+// 2.5.29.29 (certificateIssuer) = 55 1d 1d
+function isOid2529(bytes: Uint8Array, start: number, end: number, lastByte: number): boolean {
+  return end - start === 3 && bytes[start] === 0x55 && bytes[start + 1] === 0x1d && bytes[start + 2] === lastByte
+}
+
+function scanRevokedEntries(
+  crl: ParsedFastCrl,
+  options: {
+    countOnly?: boolean
+    validatePolicy?: boolean
+    collectUiEntries?: boolean
+    targetSerialHex?: string
+  },
+): ScannedRevokedData {
+  const slice = crl.revokedSlice
+  if (!slice || slice.valueStart === slice.end) {
+    return { revokedCount: 0, entries: options.collectUiEntries ? [] : undefined }
+  }
+  const bytes = slice.source
+  let cursor = slice.valueStart
+  const end = slice.end
+  let revokedCount = 0
+  const entries: { serial: string; revokedAt: string }[] | undefined = options.collectUiEntries ? [] : undefined
+  const seenSerials = options.validatePolicy ? new Set<string>() : undefined
+  let matchedTarget: { revocationTime: string; reason?: number } | undefined
+
+  while (cursor < end) {
+    const entryTlv = readDerTlv(bytes, cursor, end)
+    if (entryTlv.tagByte !== 0x30) fail('无效的 CRL 吊销条目 / Invalid CRL revoked entry')
+    cursor = entryTlv.end
+    revokedCount++
+
+    let inner = entryTlv.valueStart
+    const serialTlv = readDerTlv(bytes, inner, entryTlv.end)
+    if (serialTlv.tagByte !== 0x02) fail('无效的 CRL 吊销序号 / Invalid CRL entry serial')
+    inner = serialTlv.end
+
+    const timeTlv = readDerTlv(bytes, inner, entryTlv.end)
+    const revokedMs = parseDerTimeMs(bytes, timeTlv)
+    inner = timeTlv.end
+
+    if (options.countOnly) {
+      // Still verify entry structure boundary without string/Set allocations
+      const rawLen = serialTlv.end - serialTlv.valueStart
+      if (rawLen === 0 || (bytes[serialTlv.valueStart] & 0x80) !== 0) {
+        fail('证书序号必须为非负整数 / Certificate serial must be non-negative')
+      }
+      if (inner < entryTlv.end) {
+        const extTlv = readDerTlv(bytes, inner, entryTlv.end)
+        if (extTlv.tagByte !== 0x30 || extTlv.end !== entryTlv.end) {
+          fail('无效的 CRL 条目扩展 / Invalid CRL entry extensions')
+        }
+      }
+      continue
+    }
+
+    const serialHex = serialHexFromDerInteger(bytes, serialTlv.valueStart, serialTlv.end)
+    if (seenSerials) {
+      if (seenSerials.has(serialHex)) fail('CRL 含重复序号 / Duplicate CRL serial numbers')
+      seenSerials.add(serialHex)
+    }
+
+    const isTarget = options.targetSerialHex !== undefined && serialHex === options.targetSerialHex
+    let targetReason: number | undefined
+
+    if (inner < entryTlv.end) {
+      const extsTlv = readDerTlv(bytes, inner, entryTlv.end)
+      if (extsTlv.tagByte !== 0x30 || extsTlv.end !== entryTlv.end) {
+        fail('无效的 CRL 条目扩展 / Invalid CRL entry extensions')
+      }
+      if (options.validatePolicy || isTarget) {
+        let extCursor = extsTlv.valueStart
+        let firstOidKey = ''
+        let seenExtOids: Set<string> | undefined
+        while (extCursor < extsTlv.end) {
+          const extItem = readDerTlv(bytes, extCursor, extsTlv.end)
+          if (extItem.tagByte !== 0x30) fail('无效的 CRL 条目扩展 / Invalid CRL entry extension')
+          extCursor = extItem.end
+
+          const oidTlv = readDerTlv(bytes, extItem.valueStart, extItem.end)
+          if (oidTlv.tagByte !== 0x06 || oidTlv.end === oidTlv.valueStart) {
+            fail('无效的扩展 OID / Invalid extension OID')
+          }
+
+          if (options.validatePolicy) {
+            // Check duplicate OIDs within entry
+            const oidKey = bytesToHex(bytes.subarray(oidTlv.valueStart, oidTlv.end))
+            if (!firstOidKey) {
+              firstOidKey = oidKey
+            } else {
+              if (!seenExtOids) seenExtOids = new Set([firstOidKey])
+              if (seenExtOids.has(oidKey)) fail('包含重复扩展 / Duplicate extensions')
+              seenExtOids.add(oidKey)
+            }
+            if (isOid2529(bytes, oidTlv.valueStart, oidTlv.end, 0x1d)) {
+              fail('不支持间接 CRL 条目 / Indirect CRL entries are unsupported')
+            }
+          }
+
+          const nextPos = oidTlv.end
+          let critical = false
+          const secondTlv = readDerTlv(bytes, nextPos, extItem.end)
+          let valTlv = secondTlv
+          if (secondTlv.tagByte === 0x01) {
+            if (secondTlv.end - secondTlv.valueStart !== 1) fail('无效的扩展 BOOLEAN / Invalid extension BOOLEAN')
+            critical = bytes[secondTlv.valueStart] !== 0
+            valTlv = readDerTlv(bytes, secondTlv.end, extItem.end)
+          }
+          if (valTlv.tagByte !== 0x04 || valTlv.end !== extItem.end) {
+            fail('无效的扩展值 / Invalid extension value')
+          }
+
+          if (options.validatePolicy && critical) {
+            const supportedCritical =
+              isOid2529(bytes, oidTlv.valueStart, oidTlv.end, 0x15) ||
+              isOid2529(bytes, oidTlv.valueStart, oidTlv.end, 0x18)
+            if (!supportedCritical) {
+              fail('存在不支持的关键扩展 / Unsupported critical extension')
+            }
+          }
+
+          if (isTarget && isOid2529(bytes, oidTlv.valueStart, oidTlv.end, 0x15)) {
+            const enumTlv = readDerTlv(bytes, valTlv.valueStart, valTlv.end)
+            if (
+              enumTlv.tagByte !== 0x0a ||
+              enumTlv.end !== valTlv.end ||
+              enumTlv.end - enumTlv.valueStart !== 1
+            ) {
+              fail('无效的 CRL 吊销原因 / Invalid CRL reason')
+            }
+            targetReason = bytes[enumTlv.valueStart]
+          }
+        }
+      }
+    }
+
+    if (isTarget && !matchedTarget) {
+      matchedTarget = {
+        revocationTime: formatEpochIso(revokedMs),
+        reason: targetReason,
+      }
+    }
+
+    if (entries && entries.length < MAX_UI_CRL_ENTRIES) {
+      entries.push({ serial: serialHex, revokedAt: formatEpochIso(revokedMs) })
+    }
+  }
+
+  return { revokedCount, entries, matchedTarget }
+}
+
 type Dn = ReturnType<typeof inspectSubject>
 function comparableDn(dn: Dn) {
   // RDNs are ordered; attributes within one RDN form an unordered SET.
   return JSON.stringify(dn.map(rdn => rdn.map(attr => JSON.stringify([attr.field, p.stringPrep(attr.value)])).sort()))
-}
-function dsaComponents(signature: Uint8Array, sm2Signature: boolean) {
-  const [r, s] = readDsaSignature(signature).map(hex => {
-    if (!sm2Signature) return hex
-    const padded = hex.padStart(64, '0')
-    if (padded.length > 64 || padded >= 'fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123') throw new Error('SM2 签名分量越界 / SM2 signature component out of range')
-    return padded
-  })
-  return { r, s }
 }
 function checkCrlAlgorithmParams(id: p.AlgorithmIdentifier) {
   if (id.algorithmId === '1.2.840.113549.1.1.10') {
@@ -231,7 +643,8 @@ function checkCrlAlgorithmParams(id: p.AlgorithmIdentifier) {
     throw new Error('不支持该签名算法参数 / Unsupported signature algorithm parameters')
   }
 }
-async function crlSignatureReport(crl: p.CertificateRevocationList, issuer: p.Certificate | undefined, userId: string) {
+
+async function crlSignatureReport(crl: ParsedFastCrl, issuer: p.Certificate | undefined, userId: string) {
   const dn = inspectSubject(crl.issuer), caDn = issuer && inspectSubject(issuer.subject)
   const issuerMatches = caDn && comparableDn(dn) === comparableDn(caDn)
   const oid = crl.signatureAlgorithm.algorithmId, signature = signatureAlgorithms[oid]
@@ -256,76 +669,160 @@ async function crlSignatureReport(crl: p.CertificateRevocationList, issuer: p.Ce
 }
 export type CrlInspection = Awaited<ReturnType<typeof crlSignatureReport>> | { formatError: string }
 
-async function crlUseChecks(crl: p.CertificateRevocationList, issuer: p.Certificate, target: p.Certificate | undefined, at: Date, certificateUserId: string) {
+function validateCrlHeaderExtensions(crl: ParsedFastCrl) {
   if (![0, 1].includes(crl.version)) fail('不支持的 CRL 版本 / Unsupported CRL version')
-  const items = crl.crlExtensions?.extensions ?? []
+  const items = crl.crlExtensions
   if (items.some(item => ['2.5.29.27', '2.5.29.28'].includes(item.extnID))) fail('当前仅支持完整直接 CRL，不支持增量、间接或限定范围 CRL / Only complete direct CRLs are supported')
   extensions(items, ['2.5.29.20', '2.5.29.35'])
-  requireCa(issuer, 'cRLSign'); validAt(issuer, at)
+}
+
+function crlMetadata(crl: ParsedFastCrl, revokedCount: number, at: Date) {
+  const timeValid = crl.thisUpdate <= at && (!crl.nextUpdate || crl.nextUpdate > crl.thisUpdate && crl.nextUpdate >= at)
+  return { timeValid, issuer: name(crl.issuer), thisUpdate: crl.thisUpdate.toISOString(), nextUpdate: crl.nextUpdate?.toISOString(), revokedCount }
+}
+
+export async function inspectCrl(text: string | Uint8Array, issuer: p.Certificate, target?: p.Certificate, userId = '1234567812345678', at = new Date(), certificateUserId = userId) {
+  const crl = parseFastCrl(text)
+  validateCrlHeaderExtensions(crl)
+  requireCa(issuer, 'cRLSign')
+  validAt(issuer, at)
   if (target) await targetIssuer(target, issuer, certificateUserId)
-  const entries = crl.revokedCertificates ?? []
-  if (new Set(entries.map(item => serial(item.userCertificate))).size !== entries.length) fail('CRL 含重复序号 / Duplicate CRL serial numbers')
-  for (const entry of entries) {
-    extensions(entry.crlEntryExtensions?.extensions, ['2.5.29.21', '2.5.29.24'])
-    if (entry.crlEntryExtensions?.extensions.some(item => item.extnID === '2.5.29.29')) fail('不支持间接 CRL 条目 / Indirect CRL entries are unsupported')
-  }
-  const found = target ? entries.find(item => serial(item.userCertificate) === serial(target.serialNumber)) : undefined
-  const reason = found?.crlEntryExtensions?.extensions.find(item => item.extnID === '2.5.29.21')
-  const reasonValue = reason ? schema(reason.extnValue.valueBlock.valueHexView) : undefined
-  if (reasonValue && !(reasonValue instanceof a.Enumerated)) fail('无效的 CRL 吊销原因 / Invalid CRL reason')
-  return { targetSerial: target ? serial(target.serialNumber) : undefined, listed: target ? !!found : undefined, revocationTime: found?.revocationDate.value.toISOString(), reason: reasonValue instanceof a.Enumerated ? reasonValue.valueBlock.valueDec : undefined,
-    scope: SCOPE, warning: '未列入所导入 CRL 不代表实时未吊销；本工具不获取更新 / Absence from this imported CRL does not establish current good status; updates are not fetched' }
-}
-function crlMetadata(crl: p.CertificateRevocationList, at: Date) {
-  const timeValid = crl.thisUpdate.value <= at && (!crl.nextUpdate || crl.nextUpdate.value > crl.thisUpdate.value && crl.nextUpdate.value >= at)
-  return { timeValid, issuer: name(crl.issuer), thisUpdate: crl.thisUpdate.value.toISOString(), nextUpdate: crl.nextUpdate?.value.toISOString(), revokedCount: crl.revokedCertificates?.length ?? 0 }
-}
-export async function inspectCrl(text: string, issuer: p.Certificate, target?: p.Certificate, userId = '1234567812345678', at = new Date(), certificateUserId = userId) {
-  const crl = parseCrl(text), metadata = crlMetadata(crl, at)
-  const checks = await crlUseChecks(crl, issuer, target, at, certificateUserId)
+
+  const targetSerialHex = target ? serial(target.serialNumber) : undefined
+  const scanned = scanRevokedEntries(crl, {
+    validatePolicy: true,
+    collectUiEntries: false,
+    targetSerialHex,
+  })
+  const metadata = crlMetadata(crl, scanned.revokedCount, at)
   const report = await crlSignatureReport(crl, issuer, userId)
   const signatureValid = !!(report.issuerMatches && report.signatureValid)
-  return { ...metadata, ...checks, signatureValid, valid: signatureValid && metadata.timeValid }
+  return {
+    ...metadata,
+    targetSerial: targetSerialHex,
+    listed: target ? !!scanned.matchedTarget : undefined,
+    revocationTime: scanned.matchedTarget?.revocationTime,
+    reason: scanned.matchedTarget?.reason,
+    scope: SCOPE,
+    warning: '未列入所导入 CRL 不代表实时未吊销；本工具不获取更新 / Absence from this imported CRL does not establish current good status; updates are not fetched',
+    signatureValid,
+    valid: signatureValid && metadata.timeValid,
+  }
 }
 
 async function runCrlInspection(input: RevocationInput): Promise<RevocationResult> {
-  let crl: p.CertificateRevocationList
-  try { crl = parseCrl(input.crl) }
-  catch (reason) {
+  let crl: ParsedFastCrl
+  try {
+    crl = parseFastCrl(input.crlBytes ?? input.crl)
+  } catch (reason) {
     return { artifacts: [], details: {}, valid: false, crlInspection: { formatError: (reason as Error).message } }
   }
-  const at = new Date(), metadata = crlMetadata(crl, at)
-  const result: RevocationResult = { artifacts: [], details: { ...metadata } }
-  result.crlEntries = crl.revokedCertificates?.map(entry => ({ serial: serial(entry.userCertificate), revokedAt: entry.revocationDate.value.toISOString() }))
+
+  const at = new Date()
   let issuer: p.Certificate | undefined
+  let certError = ''
   try {
-    if (input.issuer.trim()) issuer = certificate(input.issuer)
+    if (input.issuer?.trim()) issuer = certificate(input.issuer)
   } catch (reason) {
-    result.details.certificateError = (reason as Error).message
+    certError = (reason as Error).message
+  }
+
+  let target: p.Certificate | undefined
+  let targetParseError = ''
+  if (input.mode !== 'crl-verify' && input.target?.trim()) {
+    try {
+      target = certificate(input.target)
+    } catch (reason) {
+      targetParseError = (reason as Error).message
+    }
+  }
+
+  const isSignatureOnly = input.mode === 'crl-verify'
+  const shouldValidateEntries = !isSignatureOnly && !!issuer
+
+  let scanned: ScannedRevokedData
+  let scanPolicyError = ''
+  try {
+    scanned = scanRevokedEntries(crl, {
+      countOnly: isSignatureOnly,
+      validatePolicy: shouldValidateEntries,
+      collectUiEntries: !isSignatureOnly,
+      targetSerialHex: target ? serial(target.serialNumber) : undefined,
+    })
+  } catch (reason) {
+    scanPolicyError = (reason as Error).message
+    // Still count entries without policy error if needed
+    try {
+      scanned = scanRevokedEntries(crl, { countOnly: true })
+    } catch {
+      return { artifacts: [], details: {}, valid: false, crlInspection: { formatError: scanPolicyError } }
+    }
+  }
+
+  const metadata = crlMetadata(crl, scanned.revokedCount, at)
+  const result: RevocationResult = { artifacts: [], details: { ...metadata } }
+  if (!isSignatureOnly && scanned.entries) {
+    result.crlEntries = scanned.entries
+  }
+  if (certError) {
+    result.details.certificateError = certError
     result.valid = false
   }
+
   const inspection = await crlSignatureReport(crl, issuer, input.userId)
   result.crlInspection = inspection
+
   if (issuer) {
     result.valid = !!(inspection.signatureValid && inspection.issuerMatches && [0, 1].includes(crl.version))
     try {
-      if (input.mode === 'crl-verify') {
+      if (isSignatureOnly) {
         requireCa(issuer, 'cRLSign')
       } else {
         result.valid = result.valid && metadata.timeValid
-        const target = input.target.trim() ? certificate(input.target) : undefined
-        Object.assign(result.details, await crlUseChecks(crl, issuer, target, at, input.certificateUserId ?? input.userId))
+        if (targetParseError) fail(targetParseError)
+        validateCrlHeaderExtensions(crl)
+        requireCa(issuer, 'cRLSign')
+        validAt(issuer, at)
+        if (target) await targetIssuer(target, issuer, input.certificateUserId ?? input.userId)
+        if (scanPolicyError) fail(scanPolicyError)
+        const targetSerialHex = target ? serial(target.serialNumber) : undefined
+        Object.assign(result.details, {
+          targetSerial: targetSerialHex,
+          listed: target ? !!scanned.matchedTarget : undefined,
+          revocationTime: scanned.matchedTarget?.revocationTime,
+          reason: scanned.matchedTarget?.reason,
+          scope: SCOPE,
+          warning: '未列入所导入 CRL 不代表实时未吊销；本工具不获取更新 / Absence from this imported CRL does not establish current good status; updates are not fetched',
+        })
       }
     } catch (reason) {
       result.valid = false
       result.details.policyError = (reason as Error).message
     }
+  } else if (!isSignatureOnly && input.target?.trim()) {
+    // Target certificate lookup without Issuer CA certificate: report serial match while noting unverified signature
+    if (targetParseError) {
+      result.valid = false
+      result.details.policyError = targetParseError
+    } else if (target) {
+      const targetSerialHex = serial(target.serialNumber)
+      Object.assign(result.details, {
+        targetSerial: targetSerialHex,
+        listed: !!scanned.matchedTarget,
+        revocationTime: scanned.matchedTarget?.revocationTime,
+        reason: scanned.matchedTarget?.reason,
+        scope: SCOPE,
+        warning: '未提供签发者 CA 证书，CRL 签名及目标证书签发关系尚未验证，仅按证书序列号在此 CRL 中检索 / Issuer CA certificate not provided; CRL signature and issuer binding were not verified (serial lookup only)',
+      })
+    }
   }
+
   return result
 }
+
 export async function runRevocation(input: RevocationInput): Promise<RevocationResult> {
   const isCrl = input.mode === 'crl-inspect' || input.mode === 'crl-verify'
-  if (!globalThis.crypto?.subtle && !(isCrl && !input.issuer.trim())) fail('需要 HTTPS 或 localhost / HTTPS or localhost required')
+  if (!globalThis.crypto?.subtle && !(isCrl && !input.issuer?.trim())) fail('需要 HTTPS 或 localhost / HTTPS or localhost required')
   if ([input.userId, input.certificateUserId ?? input.userId].some(id => new TextEncoder().encode(id).length > 8191)) fail('SM2 userId 超过 8191 字节 / SM2 userId exceeds 8191 bytes')
   if (input.mode === 'request-inspect') return { details: inspectOcspRequest(input.request), artifacts: [] }
   if (isCrl) return runCrlInspection(input)
@@ -335,13 +832,13 @@ export async function runRevocation(input: RevocationInput): Promise<RevocationR
     return { details: inspectOcspRequest(bytesToHex(bytes)), artifacts: [{ label: 'OCSP 请求 / OCSP request', kind: 'ocsp-request', hex: bytesToHex(bytes), filename: 'request.ocsp' }] }
   }
   if (input.mode === 'response-create') {
-    const responder = input.responder.trim() ? certificate(input.responder) : issuer
+    const responder = input.responder?.trim() ? certificate(input.responder) : issuer
     const bytes = await createOcspResponse(input.request, issuer, responder, await loadIdentity(input.privateKey, input.password), { status: input.status, thisUpdate: date(input.thisUpdate), nextUpdate: input.nextUpdate ? date(input.nextUpdate) : undefined, revocationTime: input.status === 'revoked' ? date(input.revocationTime) : undefined, reason: input.reason < 0 ? undefined : input.reason, userId: input.userId, certificateUserId: input.certificateUserId })
     const details = await verifyOcspResponse(bytesToHex(bytes), input.request, issuer, { responder, userId: input.userId, certificateUserId: input.certificateUserId })
     return { valid: details.valid, details, artifacts: [{ label: '离线测试 OCSP 响应 / Offline test OCSP response', kind: 'ocsp-response', hex: bytesToHex(bytes), filename: 'test-response.ocsp' }] }
   }
   if (input.mode === 'response-verify') {
-    const details = await verifyOcspResponse(input.response, input.request, issuer, { responder: input.responder.trim() ? certificate(input.responder) : undefined, target: input.target.trim() ? certificate(input.target) : undefined, userId: input.userId, certificateUserId: input.certificateUserId })
+    const details = await verifyOcspResponse(input.response, input.request, issuer, { responder: input.responder?.trim() ? certificate(input.responder) : undefined, target: input.target?.trim() ? certificate(input.target) : undefined, userId: input.userId, certificateUserId: input.certificateUserId })
     return { valid: details.valid, details, artifacts: [] }
   }
   return fail('不支持的操作 / Unsupported operation')

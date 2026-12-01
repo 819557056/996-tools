@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vue-tsc && vite build && node scripts/copy-hanzi-data.mjs",
     "preview": "vite preview",
-    "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --ignore-path .gitignore",
+    "lint": "eslint . --fix",
     "create-tool": "node scripts/create-tool.js",
     "test:crypto": "node --experimental-strip-types --test tests/crypto-material.test.mjs tests/crypto-workflows.test.mjs tests/sm3-stream.test.mjs",
     "test:pki": "node --test tests/local-pki.test.mjs tests/pki-key-import.test.mjs",

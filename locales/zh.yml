@@ -6,11 +6,12 @@ home:
   categories:
     all: '全部工具'
     favorites: '我的收藏'
+    recent: '最近使用'
     newest: '最新'
 
 search:
   title: '搜索'
-  placeholder: '搜索工具...'
+  placeholder: '搜索工具、关键字或分类...'
   noResults: '未找到相关工具'
   navigate: '导航'
   select: '选择'
@@ -19,10 +20,11 @@ search:
 nav:
   home: '首页'
   about: '关于'
-  darkMode: '深色模式'
-  lightMode: '浅色模式'
+  darkMode: '切换到深色模式'
+  lightMode: '切换到浅色模式'
   toggleTheme: '切换主题'
-  language: '语言'
+  language: '切换语言'
+  requestTool: '反馈 / 提需求'
 
 sidebar:
   search: '搜索工具...'
@@ -31,6 +33,8 @@ sidebar:
   newBadge: '新'
   lightMode: '浅色模式'
   darkMode: '深色模式'
+  expand: '展开侧边栏'
+  collapse: '折叠侧边栏'
   categories:
     Learning_Tools: '学习工具'
     Document_Tools: '电子签章'
@@ -41,9 +45,9 @@ sidebar:
     ID_Generators: 'ID 生成器'
     pki: '公钥基础设施'
     PKI: '公钥基础设施'
-    Development: '开发'
-    Converters: '转换器'
-    encoding-manage: 'encoding-manage'
+    Development: '开发工具'
+    Converters: '格式转换'
+    encoding-manage: '编码管理'
 
 tools:
   sslCertificate:
@@ -131,7 +135,7 @@ tools:
     generator: '生成器'
     hash: '哈希'
     formatter: '格式化'
-  
+
   base64:
     title: 'Base64 编码/解码'
     description: '使用 Base64 编码和解码字符串'
@@ -141,7 +145,7 @@ tools:
     decode: '解码'
     encodeBtn: '编码为 Base64'
     decodeBtn: '从 Base64 解码'
-    
+
   url:
     title: 'URL 编码/解码'
     description: 'URL 字符串的编码和解码'
@@ -151,7 +155,7 @@ tools:
     decode: '解码'
     encodeBtn: '编码 URL'
     decodeBtn: '解码 URL'
-    
+
   uuid:
     title: 'UUID 生成器'
     description: '生成通用唯一标识符（UUID）'
@@ -160,7 +164,7 @@ tools:
     generate: '生成'
     uppercase: '大写'
     withHyphens: '带连字符'
-    
+
   nanoid:
     title: 'Nanoid 生成器'
     description: '使用 Nanoid 生成唯一 ID'
@@ -168,25 +172,25 @@ tools:
     alphabet: '字符集'
     quantity: '数量'
     generate: '生成'
-    
+
   ulid:
     title: 'ULID 生成器'
     description: '生成通用唯一词典排序标识符'
     quantity: '数量'
     generate: '生成'
-    
+
   hashTextGenerator:
     title: '哈希文本生成器'
-    description: '使用多种算法（MD5, SHA1, SHA256等）为文本生成哈希值'
+    description: '使用多种算法（MD5, SHA1, SHA256, SHA3, SM3 等）为文本生成哈希值'
     supportedAlgos: '支持的算法：'
     securityNote: '安全提示：'
-    securityWarning: 'MD5 和 SHA1 已被证明不够安全，不应用于安全性要求高的场景（如密码存储）。推荐使用 SHA-256 或更强的算法。'
+    securityWarning: 'MD5 和 SHA1 已被证明不够安全，不应用于安全性要求高的场景（如密码存储）。推荐使用 SHA-256、SHA3 或 SM3 算法。'
     outputFormat: '输出格式'
     outputFormatDesc: '设置哈希值的显示方式（如十六进制或Base64），非输入文本编码。'
 
   password:
     title: '密码生成器'
-    description: '生成安全的随机密码'
+    description: '使用密码学安全随机数生成高强度密码'
     length: '长度'
     quantity: '数量'
     uppercase: '大写字母 (A-Z)'
@@ -194,7 +198,7 @@ tools:
     numbers: '数字 (0-9)'
     symbols: '符号 (!#$%...)'
     generate: '生成'
-    
+
   md5:
     title: 'MD5 哈希'
     description: '计算文本的 MD5 哈希值'
@@ -202,7 +206,7 @@ tools:
     output: '哈希结果'
     calculate: '计算'
     uppercase: '大写'
-    
+
   sha1:
     title: 'SHA-1 哈希'
     description: '计算文本的 SHA-1 哈希值'
@@ -210,7 +214,7 @@ tools:
     output: '哈希结果'
     calculate: '计算'
     uppercase: '大写'
-    
+
   sha256:
     title: 'SHA-256 哈希'
     description: '计算文本的 SHA-256 哈希值'
@@ -218,10 +222,10 @@ tools:
     output: '哈希结果'
     calculate: '计算'
     uppercase: '大写'
-    
+
   json:
     title: 'JSON 格式化'
-    description: '格式化和验证 JSON 数据'
+    description: '查看、验证和格式化 JSON 数据，支持压缩、转义与类型转换'
     input: '输入 JSON'
     output: '格式化后的 JSON'
     format: '格式化'
@@ -280,16 +284,16 @@ tools:
     inputJson: 'JSON 数据'
     visualizationView: '可视化视图'
     tips: '提示'
-    
+
   qrcode:
     title: '二维码生成器'
-    description: '从文本或 URL 生成二维码'
+    description: '在线生成二维码，支持文本、网址、WiFi 等多种格式及自定义样式'
     input: '输入文本或 URL'
     size: '大小'
     errorCorrection: '容错率'
     generate: '生成'
     download: '下载'
-    
+
   lorem:
     title: 'Lorem Ipsum 生成器'
     description: '生成占位文本'
@@ -369,7 +373,7 @@ tools:
 
   binary-viewer:
     title: '二进制查看器'
-    description: '以十六进制格式查看文件的二进制内容'
+    description: '以十六进制格式分页查看文件或文本的原始字节内容'
     upload: '上传文件'
     uploadHint: '点击或拖拽文件到此处上传'
     selectFile: '选择文件'
@@ -392,20 +396,28 @@ tools:
       formatItem2: '十六进制列：显示每个字节的十六进制值'
       formatItem3: 'ASCII列：显示对应的可打印ASCII字符（不可打印字符显示为点）'
       usage: '使用说明'
-      usageItem1: '支持上传任意类型的文件进行查看'
+      usageItem1: '支持上传任意类型的文件进行分页查看'
       usageItem2: '可调整每行显示的字节数（8-32字节）'
       usageItem3: '可设置起始偏移量来调整地址显示'
 
   certificate-viewer:
     title: '证书查看器'
-    description: '证书查看器'
+    description: '解析 X.509 / 国密 SM2 证书详情、指纹与扩展字段'
     input: '输入'
     output: '输出'
     action: '执行'
 
+  sm2Encrypt:
+    title: 'SM2 加解密'
+    description: 'SM2 公钥加密与私钥解密工具，支持 C1C3C2 / C1C2C3 及 ASN.1 DER 格式'
+
+  sm2Sign:
+    title: 'SM2 签名验签'
+    description: '基于标准 SM3+ZA 预处理的 SM2 签名与验签工具，支持 Hex、DER 与 PKCS#7'
+
   sm2tool:
-    title: 'SM2 工具'
-    description: 'SM2 加密/解密/签名/验签'
+    title: 'SM2 综合工具'
+    description: 'SM2 密钥对生成、加解密与签名验签一体化工具'
 
   sm4tool:
     title: 'SM4 工具'
@@ -413,10 +425,10 @@ tools:
 
   digitalEnvelope:
     title: '数字信封'
-    description: '基于GM/T 0010标准的数字信封生成与解密'
+    description: '基于 GM/T 0010 标准的 SM2 + SM4 数字信封生成与解密'
 
   formatConverter:
-    title: '文件格式互转'
+    title: '配置文件格式互转'
     description: '支持 JSON、YAML、TOML、XML、CSV、INI、Properties 等多种格式之间的互转'
 
   yamlTomlEditor:

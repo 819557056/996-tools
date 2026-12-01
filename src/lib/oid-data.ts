@@ -7,15 +7,45 @@ export const oidEntries = [
     "category": "国密算法 OID"
   },
   {
+    "oid": "1.2.156.10197.1.104.1",
+    "name": "SM4-ECB",
+    "description": "SM4 分组密码算法 ECB 电子密码本模式",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.1.104.2",
+    "name": "SM4-CBC",
+    "description": "SM4 分组密码算法 CBC 密码分组链接模式",
+    "category": "国密算法 OID"
+  },
+  {
     "oid": "1.2.156.10197.1.301",
     "name": "SM2",
-    "description": "SM2 椭圆曲线 / 加密算法 (sm2p256v1)",
+    "description": "SM2 椭圆曲线公钥密码算法 (sm2p256v1)",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.1.301.1",
+    "name": "SM2-Sign",
+    "description": "SM2 椭圆曲线数字签名算法",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.1.301.2",
+    "name": "SM2-KeyExchange",
+    "description": "SM2 椭圆曲线密钥交换协议",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.1.301.3",
+    "name": "SM2-Encrypt",
+    "description": "SM2 椭圆曲线公钥加密算法",
     "category": "国密算法 OID"
   },
   {
     "oid": "1.2.156.10197.1.302",
-    "name": "SM2-Signature",
-    "description": "SM2 签名算法 (sm2sign)",
+    "name": "SM9",
+    "description": "SM9 标识密码算法",
     "category": "国密算法 OID"
   },
   {
@@ -32,8 +62,32 @@ export const oidEntries = [
   },
   {
     "oid": "1.2.156.10197.1.504",
-    "name": "SM9",
-    "description": "SM9 标识密码算法",
+    "name": "sm3WithRSAEncryption",
+    "description": "SM3 与 RSA 数字签名算法",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.6.1.4.2.1",
+    "name": "data",
+    "description": "GM/T 0010 SM2 密码消息语法：原始数据内容类型",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.6.1.4.2.2",
+    "name": "signedData",
+    "description": "GM/T 0010 SM2 密码消息语法：数字签名数据类型",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.6.1.4.2.3",
+    "name": "envelopedData",
+    "description": "GM/T 0010 SM2 密码消息语法：数字信封数据类型",
+    "category": "国密算法 OID"
+  },
+  {
+    "oid": "1.2.156.10197.6.1.4.2.4",
+    "name": "signedAndEnvelopedData",
+    "description": "GM/T 0010 SM2 密码消息语法：签名及数字信封数据类型",
     "category": "国密算法 OID"
   },
   {

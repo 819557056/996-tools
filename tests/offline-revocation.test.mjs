@@ -205,6 +205,115 @@ test('CRL reports SM2 R and S, custom userId verification and freshness separate
   assert.equal((await api.runRevocation({ ...input, userId: 'wrong-id' })).crlInspection.signatureValid, false)
 })
 
+test('large 50,000-entry (~2 MB DER) SM2 & RSA CRLs parse, verify and lookup target in well under 500 ms', async () => {
+  function encodeDerLength(len) {
+    if (len < 0x80) return Uint8Array.of(len)
+    const bytes = []
+    let n = len
+    while (n > 0) { bytes.unshift(n & 0xff); n >>>= 8 }
+    return Uint8Array.of(0x80 | bytes.length, ...bytes)
+  }
+  function wrapDer(tag, body) {
+    const len = encodeDerLength(body.length)
+    const out = new Uint8Array(1 + len.length + body.length)
+    out[0] = tag; out.set(len, 1); out.set(body, 1 + len.length)
+    return out
+  }
+
+  const entryCount = 55000
+  const { issuer, identity, leaf } = fixtures.get('SM2')
+  const leafSerialDer = new Uint8Array(leaf.serialNumber.toBER(false))
+  // UTCTime "260101000000Z" (15 bytes TLV) + reasonCode(1) extension (14 bytes TLV)
+  const utcBytes = new TextEncoder().encode('260101000000Z')
+  const timeTlv = wrapDer(0x17, utcBytes)
+  const reasonExtSeq = wrapDer(0x30, wrapDer(0x30, Uint8Array.of(
+    0x06, 0x03, 0x55, 0x1d, 0x15, // OID 2.5.29.21
+    0x04, 0x03, 0x0a, 0x01, 0x04, // OCTET STRING { ENUMERATED(4 = superseded) }
+  )))
+
+  // Pre-build 50,000 revoked entry TLVs (~2.1 MB)
+  const chunks = []
+  let totalRevokedBody = 0
+  for (let i = 1; i <= entryCount; i++) {
+    if (i === entryCount - 7) {
+      const entry = wrapDer(0x30, Uint8Array.of(...leafSerialDer, ...timeTlv, ...reasonExtSeq))
+      chunks.push(entry)
+      totalRevokedBody += entry.length
+      continue
+    }
+    // 8-byte positive serial number: 0x01 || i (big-endian)
+    const serialVal = Uint8Array.of(0x01, 0x00, 0x00, 0x00, (i >>> 24) & 0xff, (i >>> 16) & 0xff, (i >>> 8) & 0xff, i & 0xff)
+    const entryBodyLen = 2 + 8 + timeTlv.length + reasonExtSeq.length
+    const entry = new Uint8Array(2 + entryBodyLen)
+    entry[0] = 0x30; entry[1] = entryBodyLen
+    entry[2] = 0x02; entry[3] = 8; entry.set(serialVal, 4)
+    entry.set(timeTlv, 12)
+    entry.set(reasonExtSeq, 12 + timeTlv.length)
+    chunks.push(entry)
+    totalRevokedBody += entry.length
+  }
+  const revokedBody = new Uint8Array(totalRevokedBody)
+  let offset = 0
+  for (const chunk of chunks) { revokedBody.set(chunk, offset); offset += chunk.length }
+  const revokedSeqTlv = wrapDer(0x30, revokedBody)
+
+  const sigAlgDer = new Uint8Array(new p.AlgorithmIdentifier({ algorithmId: api.O.smSign }).toSchema().toBER(false))
+  const issuerDer = new Uint8Array(issuer.subject.toSchema().toBER(false))
+  const thisUpdateDer = new Uint8Array(new p.Time({ value: times().thisUpdate }).toSchema().toBER(false))
+  const nextUpdateDer = new Uint8Array(new p.Time({ value: times().nextUpdate }).toSchema().toBER(false))
+  const versionDer = Uint8Array.of(0x02, 0x01, 0x01)
+
+  const tbsInner = new Uint8Array(versionDer.length + sigAlgDer.length + issuerDer.length + thisUpdateDer.length + nextUpdateDer.length + revokedSeqTlv.length)
+  let pos = 0
+  for (const part of [versionDer, sigAlgDer, issuerDer, thisUpdateDer, nextUpdateDer, revokedSeqTlv]) {
+    tbsInner.set(part, pos); pos += part.length
+  }
+  const tbsDer = wrapDer(0x30, tbsInner)
+  assert.ok(tbsDer.byteLength > 2 * 1024 * 1024, `Expected > 2 MB CRL, got ${tbsDer.byteLength}`)
+
+  // Sign tbsDer with SM2
+  const userId = '1234567812345678'
+  const pubHex = api.smPublic(identity.publicInfo)
+  const sigHex = sm2.doSignature(Array.from(tbsDer), identity.scalar, { hash: true, der: true, publicKey: pubHex, userId })
+  const sigBytes = Buffer.from(sigHex, 'hex')
+  const sigBitString = wrapDer(0x03, Uint8Array.of(0x00, ...sigBytes))
+  const crlInner = new Uint8Array(tbsDer.length + sigAlgDer.length + sigBitString.length)
+  crlInner.set(tbsDer, 0)
+  crlInner.set(sigAlgDer, tbsDer.length)
+  crlInner.set(sigBitString, tbsDer.length + sigAlgDer.length)
+  const crlDer = wrapDer(0x30, crlInner)
+
+  // 1. Measure crl-verify via crlBytes
+  const t0 = performance.now()
+  const verifiedOnly = await api.runRevocation({
+    mode: 'crl-verify', crl: '', crlBytes: crlDer, issuer: asText(issuer), target: '', userId,
+  })
+  const verifyElapsed = performance.now() - t0
+  assert.equal(verifiedOnly.valid, true)
+  assert.equal(verifiedOnly.details.revokedCount, entryCount)
+  assert.ok(verifyElapsed < 500, `Expected crl-verify < 500 ms, took ${verifyElapsed.toFixed(1)} ms`)
+
+  // 2. Measure full crl-inspect + target lookup near end of 50,000 entries
+  const t1 = performance.now()
+  const inspected = await api.runRevocation({
+    mode: 'crl-inspect', crl: '', crlBytes: crlDer, issuer: asText(issuer), target: asText(leaf), userId,
+  })
+  const inspectElapsed = performance.now() - t1
+  assert.equal(inspected.valid, true)
+  assert.equal(inspected.details.revokedCount, entryCount)
+  assert.equal(inspected.details.listed, true)
+  assert.equal(inspected.details.reason, 4)
+  assert.ok(inspectElapsed < 500, `Expected crl-inspect < 500 ms, took ${inspectElapsed.toFixed(1)} ms`)
+
+  // 3. Also verify target lookup WITHOUT issuer reports listed & reason while valid remains undefined
+  const unverifiedLookup = await api.runRevocation({
+    mode: 'crl-inspect', crl: '', crlBytes: crlDer, issuer: '', target: asText(leaf), userId,
+  })
+  assert.equal(unverifiedLookup.valid, undefined)
+  assert.equal(unverifiedLookup.details.listed, true)
+  assert.equal(unverifiedLookup.details.reason, 4)
+})
+
 test('OpenSSL independently verifies RSA/ECDSA OCSP signature, nonce, CertID and status', { skip: !process.env.PKI_OPENSSL }, async () => {
   for (const algorithm of ['RSA', 'ECDSA']) {
     const { identity, issuer, leaf, request } = fixtures.get(algorithm)

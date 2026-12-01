@@ -92,8 +92,11 @@ export const rootCaProfiles = [
 export function rootCaSubject(commonName: string) {
   return [
     { type: 'CN', value: commonName },
-    { type: 'OU', value: 'test' },
-    { type: 'OU', value: 'xcf' },
-    { type: 'C', value: 'cn' }
+    { type: 'OU', value: 'Local Development CA' },
+    { type: 'C', value: 'CN' }
   ]
+}
+
+export function rootCaSubjectText(commonName: string): string {
+  return rootCaSubject(commonName).map(item => `${item.type}=${item.value}`).join(', ')
 }

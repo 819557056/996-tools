@@ -3,7 +3,7 @@ import * as pki from 'pkijs'
 import ipaddr from 'ipaddr.js'
 import { sm2 as sm2Library } from 'sm-crypto'
 import { BigInteger } from 'jsbn'
-import { inspectPrivateKeyEnvelope, inspectPublicKeyEnvelope, parseCertificateAddress, rootCaProfiles, rootCaSubject } from './config'
+import { inspectPrivateKeyEnvelope, inspectPublicKeyEnvelope, parseCertificateAddress, rootCaProfiles, rootCaSubject, rootCaSubjectText } from './config'
 import type { CertificateConfig, CertificateFile, GenerationRequest, GenerationResult, GenerationStage, SiteAlgorithm } from '../../types/ssl'
 
 const OID = {
@@ -256,7 +256,10 @@ export function validateConfig(config: CertificateConfig): CertificateConfig {
   }).filter((item, index, all) => all.findIndex(other => other.value === item.value) === index)
   if (config.start) {
     const date = new Date(config.start)
-    ensure(Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 2000 && date.getUTCFullYear() <= 2099, '生效时间需要在 2000–2099 年之间。')
+    // Accept 2000-01-01 00:00 through 2099-12-31 23:59 in any local timezone (UTC-12 to UTC+14)
+    const minMs = Date.UTC(1999, 11, 31, 10, 0, 0)
+    const maxMs = Date.UTC(2100, 0, 1, 14, 0, 0)
+    ensure(Number.isFinite(date.getTime()) && date.getTime() >= minMs && date.getTime() <= maxMs, '生效时间需要在 2000–2099 年之间。')
     ensure(date.getTime() + config.days * 86_400_000 > Date.now(), '所选有效期已经结束，请调整生效日期或有效天数。')
   }
   return { ...config, subject: fields, addresses }
@@ -287,7 +290,7 @@ async function verifyIssued(rootDer: Uint8Array, siteDer: Uint8Array, rootKey: K
 }
 
 function readme(config: CertificateConfig, rootName: string, start: Date, end: Date, rootFingerprint: string) {
-  return `996 Tools — 本地生成的测试证书\n\n站点：${config.subject.CN}\nSAN：${config.addresses.map(item => `${item.type}:${item.value}`).join(', ')}\n生效（UTC）：${start.toISOString()}\n到期（UTC）：${end.toISOString()}\n签发者：${rootName}\n根证书 SHA-256：${rootFingerprint}\n\n文件说明\nserver.crt：站点证书（PEM）。\nserver.der：同一站点证书（DER）。\nserver.pub：站点公钥（SPKI PEM）。\n${config.keySource === 'generate' ? 'server.key：站点私钥（未加密 PKCS#8 PEM）。' : '站点私钥使用你导入的原文件，此部署包没有复制该私钥。'}\n\n${config.rootAlgorithm === 'sm2' ? 'SM2 使用 SM3withSM2，签名用户 ID 为 1234567812345678。需要国密服务端/客户端；单张签名证书不是 TLCP 双证书方案，不保证普通浏览器或标准 Nginx/Vite 支持。' : 'Nginx 示例（私钥路径按实际情况调整）：\nssl_certificate /your/path/server.crt;\nssl_certificate_key /your/path/server.key;\n\nVite 示例：\nserver: { https: { key: readFileSync("server.key"), cert: readFileSync("server.crt") } }\n需从 node:fs 导入 readFileSync。'}\n\n信任与备份\n单独下载 ${rootName}.crt，在自己管理的测试设备上导入为可信根。它不属于公共 CA，浏览器不会自动信任。\n单独下载并保管 ${rootName}.key；根私钥不要放到站点、源码仓库或分发给测试成员。所有私钥当前均为未加密格式。\n每次生成都是全新的根 CA，即使名称相同也不是上次的根；重新生成后须重新导入根证书。\n本工具不会自动安装根证书，页面刷新或离开后生成结果会丢失，请及时下载。\n`
+  return `996 Tools — 本地生成的测试证书\n\n站点：${config.subject.CN}\nSAN：${config.addresses.map(item => `${item.type}:${item.value}`).join(', ')}\n生效（UTC）：${start.toISOString()}\n到期（UTC）：${end.toISOString()}\n签发者：${rootName}\n根证书 SHA-256：${rootFingerprint}\n\n文件说明\nfullchain.pem：完整证书链（站点证书 + 根证书 PEM，推荐用于 Nginx ssl_certificate）。\nserver.crt：站点证书（PEM）。\nserver.der：同一站点证书（DER）。\nserver.pub：站点公钥（SPKI PEM）。\n${config.keySource === 'generate' ? 'server.key：站点私钥（未加密 PKCS#8 PEM）。' : '站点私钥使用你导入的原文件，此部署包没有复制该私钥。'}\n\n${config.rootAlgorithm === 'sm2' ? 'SM2 使用 SM3withSM2，签名用户 ID 为 1234567812345678。需要国密服务端/客户端；单张签名证书不是 TLCP 双证书方案，不保证普通浏览器或标准 Nginx/Vite 支持。' : 'Nginx 示例（私钥路径按实际情况调整）：\nssl_certificate /your/path/fullchain.pem;\nssl_certificate_key /your/path/server.key;\n\nVite 示例：\nserver: { https: { key: readFileSync("server.key"), cert: readFileSync("fullchain.pem") } }\n需从 node:fs 导入 readFileSync。'}\n\n信任与备份\n单独下载 ${rootName}.crt，在自己管理的测试设备上导入为可信根。它不属于公共 CA，浏览器不会自动信任。\n单独下载并保管 ${rootName}.key；根私钥不要放到站点、源码仓库或分发给测试成员。所有私钥当前均为未加密格式。\n每次生成都是全新的根 CA，即使名称相同也不是上次的根；重新生成后须重新导入根证书。\n本工具不会自动安装根证书，页面刷新或离开后生成结果会丢失，请及时下载。\n`
 }
 
 export async function generateCertificates(request: GenerationRequest, progress: (stage: GenerationStage) => void = () => {}): Promise<GenerationResult> {
@@ -316,16 +319,19 @@ export async function generateCertificates(request: GenerationRequest, progress:
   await verifyIssued(rootDer, siteDer, rootKey, siteKey, config, start, end, rootEnd, engine)
   const fingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer(siteDer)))).toUpperCase().match(/../g)!.join(':')
   const rootFingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer(rootDer)))).toUpperCase().match(/../g)!.join(':')
+  const sitePem = toPem('CERTIFICATE', siteDer)
+  const rootPem = toPem('CERTIFICATE', rootDer)
   const files: CertificateFile[] = [
-    { name: 'server.crt', label: 'SSL 证书', description: 'PEM 格式，配置到 HTTPS 服务', group: 'site', secret: false, content: toPem('CERTIFICATE', siteDer) },
+    { name: 'fullchain.pem', label: '完整证书链', description: '站点证书 + 根证书 PEM，推荐直接用于服务端配置', group: 'site', secret: false, content: `${sitePem}${rootPem}` },
+    { name: 'server.crt', label: 'SSL 证书', description: '单张站点证书 PEM 格式', group: 'site', secret: false, content: sitePem },
     { name: 'server.der', label: 'SSL 证书 DER', description: '同一张证书的二进制格式', group: 'site', secret: false, content: siteDer },
     { name: 'server.pub', label: '站点公钥', description: 'SPKI PEM，可用于验签和配置核对', group: 'site', secret: false, content: toPem('PUBLIC KEY', der(siteKey.spki.toSchema())) },
     ...(config.keySource === 'generate' ? [{ name: 'server.key', label: '站点私钥', description: '未加密 PKCS#8 PEM，与站点证书配套', group: 'site' as const, secret: true, content: siteKey.privatePem }] : []),
     { name: 'README.txt', label: '使用说明', description: '部署、信任和备份步骤', group: 'site', secret: false, content: readme(config, profile.commonName, start, end, rootFingerprint) },
-    { name: `${profile.commonName}.crt`, label: '根证书', description: '导入测试设备的信任库', group: 'root', secret: false, content: toPem('CERTIFICATE', rootDer) },
+    { name: `${profile.commonName}.crt`, label: '根证书', description: '导入测试设备的信任库', group: 'root', secret: false, content: rootPem },
     { name: `${profile.commonName}.key`, label: '根私钥', description: '未加密 PKCS#8 PEM，请单独备份', group: 'root', secret: true, content: rootKey.privatePem }
   ]
-  return { files, rootName: profile.commonName, rootSubject: `CN=${profile.commonName},ou=test,ou=xcf,c=cn`, siteAlgorithm: siteKey.label,
+  return { files, rootName: profile.commonName, rootSubject: rootCaSubjectText(profile.commonName), siteAlgorithm: siteKey.label,
     signatureAlgorithm: profile.signature, notBefore: start.toISOString(), notAfter: end.toISOString(), rootNotAfter: rootEnd.toISOString(), fingerprint, rootFingerprint,
     checks: ['根证书自签名验证通过', 'SSL 证书根签名验证通过', '站点公私钥匹配', 'DN、SAN、有效期与证书用途核验通过'] }
 }

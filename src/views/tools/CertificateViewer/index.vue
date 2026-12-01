@@ -12,10 +12,20 @@
             支持 PEM、Base64、HEX 格式，或直接拖放 / 上传文件 (.crt, .cer, .pem, .der)
           </p>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <BaseButton
             variant="outline"
             size="sm"
+            type="button"
+            @click="loadSampleCert"
+          >
+            <Sparkles class="mr-2 h-4 w-4" />
+            加载示例证书
+          </BaseButton>
+          <BaseButton
+            variant="outline"
+            size="sm"
+            type="button"
             @click="clearAll"
             :disabled="!input && !certificateInfo"
           >
@@ -88,7 +98,7 @@
           >
             <Upload class="mx-auto h-10 w-10 text-muted-foreground mb-3" />
             <div class="text-sm font-medium">点击或拖放证书文件到此处</div>
-            <div class="text-xs text-muted-foreground mt-1">支持 .crt / .cer / .pem / .der</div>
+            <div class="text-xs text-muted-foreground mt-1">支持 .crt / .cer / .pem / .der（最大 5 MB）</div>
             <div
               v-if="fileName"
               class="text-sm text-primary mt-3 font-mono bg-primary/10 inline-block px-2.5 py-1 rounded"
@@ -678,6 +688,7 @@ import {
   Clipboard,
   RefreshCw,
   Search,
+  Sparkles,
 } from 'lucide-vue-next'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -708,6 +719,7 @@ const {
   quickHighlights,
   selectDetail,
   parseCert,
+  loadSampleCert,
   handleFileUpload,
   clearAll,
   copyText,
@@ -742,9 +754,11 @@ const isDragging = ref(false)
 
 // UI Handlers
 function onFileChange(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
+  const inputEl = e.target as HTMLInputElement
+  const file = inputEl.files?.[0]
+  inputEl.value = ''
   if (file) {
-    handleFileUpload(file)
+    void handleFileUpload(file)
   }
 }
 
@@ -759,7 +773,11 @@ function handleDragOver(e: DragEvent) {
 
 function handleDragLeave(e: DragEvent) {
   e.preventDefault()
-  isDragging.value = false
+  const zone = e.currentTarget as HTMLElement | null
+  const related = e.relatedTarget as Node | null
+  if (!zone || !related || !zone.contains(related)) {
+    isDragging.value = false
+  }
 }
 
 async function handleDrop(e: DragEvent) {
@@ -767,7 +785,7 @@ async function handleDrop(e: DragEvent) {
   isDragging.value = false
   const file = e.dataTransfer?.files[0]
   if (file) {
-    handleFileUpload(file)
+    await handleFileUpload(file)
   }
 }
 </script>

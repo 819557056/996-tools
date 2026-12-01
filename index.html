@@ -2,13 +2,22 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <!-- <link rel="icon" type="image/svg+xml" href="/vite.svg" /> -->
-    <!-- 使用体积更小的 SVG 作为站点图标，避免加载 600K+ 的 PNG -->
     <link rel="icon" type="image/svg+xml" href="/src/assets/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="996 Tools - 拒绝996，从提高效率开始。开发者专属的免费在线工具箱，包含100+常用开发工具。" />
-    <meta name="keywords" content="996,Web开发,在线工具,效率工具,开发者工具箱" />
+    <meta name="description" content="996 Tools - 拒绝996，从提高效率开始。开发者专属的免费本地工具箱，纯浏览器离线处理。" />
+    <meta name="keywords" content="996,Web开发,在线工具,效率工具,开发者工具箱,PKI,国密,SM2,SM4" />
     <title>996 Tools - 开发者效率工具箱</title>
+    <script>
+      ;(function () {
+        try {
+          var t = localStorage.getItem('theme')
+          var dark = t === 'dark' || ((!t || t === 'system') && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          if (dark) document.documentElement.classList.add('dark')
+          var l = localStorage.getItem('locale')
+          if (l === 'en') document.documentElement.lang = 'en'
+        } catch (_) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

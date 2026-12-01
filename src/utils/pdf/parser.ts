@@ -8,7 +8,7 @@ export interface PdfValue {
   items?: PdfValue[]; entries?: Map<string, PdfValue>; object?: number; generation?: number
 }
 interface Entry { type: number; offset: number; generation: number }
-interface Revision { offset: number; end: number; entries: Map<number, Entry>; trailer: PdfValue }
+interface Revision { offset: number; end: number; ends: number[]; entries: Map<number, Entry>; trailer: PdfValue }
 interface ObjectValue { value: PdfValue; stream?: Uint8Array; offset: number }
 export interface PdfSignatureSource {
   name: string; dictionary: PdfValue; contents?: PdfValue; byteRange?: PdfValue; certificate?: PdfValue
@@ -210,21 +210,37 @@ function indirect(bytes: Uint8Array, offset: number, expected?: { object: number
   return { value, stream, offset }
 }
 
-function revisionEnd(bytes: Uint8Array, after: number, xref: number) {
+function revisionEnd(bytes: Uint8Array, after: number, xref: number): { end: number; ends: number[] } {
   const reader = new Reader(bytes, after); reader.expect('startxref')
   if (reader.number() !== xref) throw new Error('PDF 修订交叉引用不匹配 / PDF revision xref mismatch')
   while (whitespace(bytes[reader.position])) reader.position++
   if (ascii(bytes.subarray(reader.position, reader.position + 5)) !== '%%EOF') throw new Error('PDF 修订缺少 EOF / PDF revision EOF missing')
   reader.position += 5
-  if (bytes[reader.position] === 13) reader.position++
-  if (bytes[reader.position] === 10) reader.position++
-  return reader.position
+  const eofEnd = reader.position
+  let probe = eofEnd
+  while (probe < bytes.length && (bytes[probe] === 32 || bytes[probe] === 9)) probe++
+  const ends: number[] = []
+  if (probe < bytes.length && (bytes[probe] === 13 || bytes[probe] === 10)) {
+    if (bytes[probe] === 13) probe++
+    if (probe < bytes.length && bytes[probe] === 10) probe++
+    reader.position = probe
+    ends.push(reader.position)
+  } else {
+    ends.push(eofEnd)
+  }
+  let wsCount = 0
+  while (reader.position < bytes.length && whitespace(bytes[reader.position]) && wsCount < 1024) {
+    reader.position++
+    wsCount++
+    ends.push(reader.position)
+  }
+  return { end: reader.position, ends }
 }
 
 async function readRevision(bytes: Uint8Array, offset: number): Promise<Revision> {
   const reader = new Reader(bytes, offset), entries = new Map<number, Entry>()
   const first = reader.word()
-  let trailer: PdfValue, end: number
+  let trailer: PdfValue, endInfo: { end: number; ends: number[] }
   if (first === 'xref') {
     for (;;) {
       reader.skip(); const saved = reader.position
@@ -238,7 +254,7 @@ async function readRevision(bytes: Uint8Array, offset: number): Promise<Revision
         entries.set(start + i, { type: flag === 'n' ? 1 : 0, offset: objectOffset, generation })
       }
     }
-    trailer = reader.value(); end = revisionEnd(bytes, reader.position, offset)
+    trailer = reader.value(); endInfo = revisionEnd(bytes, reader.position, offset)
   } else {
     const object = indirect(bytes, offset)
     trailer = object.value
@@ -268,12 +284,12 @@ async function readRevision(bytes: Uint8Array, offset: number): Promise<Revision
     if (bytes[tail.position] === 13) tail.position++
     if (bytes[tail.position++] !== 10) throw new Error('Invalid stream delimiter')
     tail.position += object.stream!.length; tail.expect('endstream'); tail.expect('endobj')
-    end = revisionEnd(bytes, tail.position, offset)
+    endInfo = revisionEnd(bytes, tail.position, offset)
   }
   if (trailer.kind !== 'dict') throw new Error('PDF trailer 无效 / Invalid PDF trailer')
   if (entry(trailer, 'Encrypt')) throw new PdfUnsupported('暂不支持加密 PDF，请提供未加密原件 / Encrypted PDFs are unsupported')
   if (entry(trailer, 'XRefStm')) throw new PdfUnsupported('暂不支持混合交叉引用 PDF / Hybrid xref PDFs are unsupported')
-  return { offset, end, entries, trailer }
+  return { offset, end: endInfo.end, ends: endInfo.ends, entries, trailer }
 }
 
 export async function parsePdfSignatures(bytes: Uint8Array): Promise<PdfSignatureSource[]> {
@@ -366,7 +382,9 @@ export async function parsePdfSignatures(bytes: Uint8Array): Promise<PdfSignatur
           if (found.size > 64) throw new PdfUnsupported('最多验证 64 个 PDF 签名 / At most 64 PDF signatures')
           if (entry(value, 'Reference')) item.warnings.push('DocMDP/FieldMDP 允许修改策略未检查 / Modification permissions were not checked')
         }
-        item.revisionEnds.push(revision.end)
+        for (const candidateEnd of revision.ends) {
+          if (!item.revisionEnds.includes(candidateEnd)) item.revisionEnds.push(candidateEnd)
+        }
         if (revisionIndex === revisions.length - 1) item.visibleInFinal = true
       }
       const kids = await resolve(entry(field, 'Kids'))

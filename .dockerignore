@@ -1,5 +1,9 @@
 tmp
 .git
+.idea
+.vscode
+.claude
+.cursor
 /doc/
 /tests/
 **/*.p12

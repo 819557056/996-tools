@@ -8,7 +8,7 @@ import PkiMaterialInput from '@/components/crypto/PkiMaterialInput.vue'
 import PkiResultDetails from '@/components/crypto/PkiResultDetails.vue'
 import EncodedOutput from '@/components/crypto/EncodedOutput.vue'
 import { localPkiTools, type PkiMode } from '@/lib/local-pki-tools'
-import { decodeMaterial, formatMaterial } from '@/utils/crypto/material-format'
+import { bytesToHex, decodeMaterial, formatMaterial } from '@/utils/crypto/material-format'
 import { downloadBlob } from '@/utils/download'
 import { schema } from '@/utils/pki/core'
 import type { PkiInput, PkiResult, PkiArtifact } from '@/utils/pki/operations'
@@ -193,8 +193,23 @@ async function chooseEncoded(event: Event) {
     if (file.size > MAX_ENCODED_BYTES) throw new Error(tr('密文 / 信封文件不能超过 21 MB', 'Ciphertext / envelope files must not exceed 21 MB'))
     const bytes = new Uint8Array(await file.arrayBuffer())
     if (version !== encodedImportVersion) return
-    // Signature and ciphertext imports are binary files; text encodings use the text box.
-    form.encoded = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''); form.encoding = 'hex'
+    let text = ''
+    if (bytes.length > 0 && bytes[0] !== 0x30) {
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim() } catch { /* Binary */ }
+    }
+    if (text.startsWith('-----BEGIN ')) {
+      form.encoded = text
+      form.encoding = 'pem'
+    } else if (text && /^[0-9a-fA-F\s]+$/.test(text) && text.replace(/\s+/g, '').length % 2 === 0) {
+      form.encoded = text
+      form.encoding = 'hex'
+    } else if (text && /^[A-Za-z0-9+/=\s]+$/.test(text) && text.replace(/\s+/g, '').length % 4 !== 1) {
+      form.encoded = text
+      form.encoding = 'base64'
+    } else {
+      form.encoded = bytesToHex(bytes)
+      form.encoding = 'hex'
+    }
   } catch (reason) { if (version === encodedImportVersion) error.value = (reason as Error).message }
   finally { input.value = '' }
 }
@@ -259,7 +274,7 @@ async function chooseEncoded(event: Event) {
           </template>
           <template v-if="needEncoded">
             <label class="block text-sm space-y-2"><span>{{ mode === 'certificate-verify' ? tr('签名值', 'Signature') : tr('密文 / 信封', 'Ciphertext / envelope') }}</span><textarea v-model="form.encoded" rows="4" class="tool-input font-mono text-xs" /></label>
-            <div class="flex flex-wrap gap-3 text-sm"><label>{{ tr('输入编码', 'Input encoding') }}<select v-model="form.encoding" class="tool-input"><option value="auto">{{ tr('自动', 'Auto') }}</option><option value="hex">Hex</option><option value="base64">Base64</option><option value="pem">PEM</option></select></label><label class="text-primary underline cursor-pointer self-end">{{ tr('导入二进制文件', 'Import binary file') }}<input type="file" class="sr-only" @change="chooseEncoded" /></label></div>
+            <div class="flex flex-wrap gap-3 text-sm"><label>{{ tr('输入编码', 'Input encoding') }}<select v-model="form.encoding" class="tool-input"><option value="auto">{{ tr('自动', 'Auto') }}</option><option value="hex">Hex</option><option value="base64">Base64</option><option value="pem">PEM</option></select></label><label class="text-primary underline cursor-pointer self-end">{{ tr('从文件导入', 'Import file') }}<input type="file" class="sr-only" @change="chooseEncoded" /></label></div>
             <p v-if="cipherMode" class="text-xs text-muted-foreground">{{ tr('原文最多 20 MB，密文 / 信封最多 21 MB。', 'Content: up to 20 MB; ciphertext / envelope: up to 21 MB.') }}</p>
           </template>
           <label v-if="mode === 'certificate-verify' && form.action === 'data'" class="block text-sm space-y-2"><span>{{ tr('签名算法', 'Signature algorithm') }}</span><select v-model="form.signatureMode" class="tool-input"><option value="SM2">SM2 / SM3 (DER / r||s)</option><option value="RSA-SHA256">RSA PKCS#1 v1.5 / SHA-256</option><option value="RSA-PSS-SHA256">RSA-PSS / SHA-256 (salt=32)</option><option value="ECDSA-SHA256">ECDSA / SHA-256 (DER)</option></select></label>

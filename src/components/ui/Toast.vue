@@ -1,26 +1,34 @@
 <template>
-  <Teleport to="body">
-    <Transition name="toast">
-      <div
-        v-if="visible"
-        :class="toastClasses"
-        @click="close"
-      >
-        <div class="flex items-start gap-2">
-          <component :is="iconComponent" v-if="iconComponent" class="h-5 w-5 flex-shrink-0" />
-          <div class="flex-1">
-            <p v-if="title" class="font-semibold">{{ title }}</p>
-            <p v-if="description" class="text-sm" :class="{ 'mt-1': title }">{{ description }}</p>
-          </div>
-        </div>
+  <div
+    v-if="visible"
+    :role="variant === 'error' ? 'alert' : 'status'"
+    :aria-live="variant === 'error' ? 'assertive' : 'polite'"
+    :class="toastClasses"
+    @click="close"
+  >
+    <div class="flex items-start gap-2.5">
+      <component :is="iconComponent" v-if="iconComponent" class="mt-0.5 h-5 w-5 flex-shrink-0" />
+      <div class="min-w-0 flex-1">
+        <p v-if="title" class="font-semibold leading-snug break-words">{{ title }}</p>
+        <p v-if="description" class="text-sm leading-relaxed break-words opacity-90" :class="{ 'mt-0.5': title }">
+          {{ description }}
+        </p>
       </div>
-    </Transition>
-  </Teleport>
+      <button
+        type="button"
+        class="ml-1 rounded p-0.5 opacity-60 transition-opacity hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-current"
+        aria-label="Close notification"
+        @click.stop="close"
+      >
+        <X class="h-4 w-4" />
+      </button>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
-import { CheckCircle, XCircle, AlertCircle, Info } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, watch } from 'vue'
+import { CheckCircle, XCircle, AlertCircle, Info, X } from 'lucide-vue-next'
 
 interface Props {
   visible: boolean
@@ -50,47 +58,48 @@ const iconComponent = computed(() => {
 })
 
 const toastClasses = computed(() => {
-  const baseClasses = 'fixed bottom-4 right-4 z-50 min-w-[300px] max-w-md rounded-lg border p-4 shadow-lg cursor-pointer'
+  const baseClasses =
+    'pointer-events-auto min-w-[280px] sm:min-w-[320px] max-w-md rounded-lg border px-4 py-3 shadow-lg backdrop-blur-md cursor-pointer'
   const variants = {
-    success: 'bg-green-50 border-green-200 text-green-900 dark:bg-green-900/20 dark:border-green-800 dark:text-green-100',
-    error: 'bg-red-50 border-red-200 text-red-900 dark:bg-red-900/20 dark:border-red-800 dark:text-red-100',
-    warning: 'bg-yellow-50 border-yellow-200 text-yellow-900 dark:bg-yellow-900/20 dark:border-yellow-800 dark:text-yellow-100',
-    info: 'bg-blue-50 border-blue-200 text-blue-900 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-100',
+    success:
+      'bg-emerald-50/95 border-emerald-200 text-emerald-950 dark:bg-zinc-900/95 dark:border-emerald-700/70 dark:text-emerald-200',
+    error:
+      'bg-red-50/95 border-red-200 text-red-950 dark:bg-zinc-900/95 dark:border-red-700/70 dark:text-red-200',
+    warning:
+      'bg-amber-50/95 border-amber-200 text-amber-950 dark:bg-zinc-900/95 dark:border-amber-700/70 dark:text-amber-200',
+    info:
+      'bg-sky-50/95 border-sky-200 text-sky-950 dark:bg-zinc-900/95 dark:border-sky-700/70 dark:text-sky-200',
   }
   return `${baseClasses} ${variants[props.variant]}`
 })
 
 let timeoutId: number | null = null
 
-watch(() => props.visible, (newVisible) => {
-  if (newVisible && props.duration > 0) {
-    if (timeoutId) clearTimeout(timeoutId)
-    timeoutId = window.setTimeout(() => {
-      close()
-    }, props.duration)
+watch(
+  () => props.visible,
+  (newVisible) => {
+    if (newVisible && props.duration > 0) {
+      if (timeoutId) clearTimeout(timeoutId)
+      timeoutId = window.setTimeout(() => {
+        close()
+      }, props.duration)
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (timeoutId) {
+    clearTimeout(timeoutId)
+    timeoutId = null
   }
 })
 
 function close() {
-  if (timeoutId) clearTimeout(timeoutId)
+  if (timeoutId) {
+    clearTimeout(timeoutId)
+    timeoutId = null
+  }
   emit('close')
 }
 </script>
-
-<style scoped>
-.toast-enter-active,
-.toast-leave-active {
-  transition: all 0.3s ease;
-}
-
-.toast-enter-from {
-  transform: translateX(100%);
-  opacity: 0;
-}
-
-.toast-leave-to {
-  transform: translateX(100%);
-  opacity: 0;
-}
-</style>
-

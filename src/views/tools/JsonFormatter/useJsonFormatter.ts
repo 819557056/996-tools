@@ -1,9 +1,31 @@
 import { ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
+import { copyToClipboard } from '@/lib/utils'
 import JSON5 from 'json5'
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+function sanitizeXmlTag(rawKey: string): string {
+  // 支持合法的 Unicode 字母数字（如中文键名），并防止以数字、连字符或点号开头
+  let tag = rawKey.replace(/[^\p{L}\p{N}_.-]/gu, '_')
+  if (!tag || /^[\d.-]/.test(tag) || /^xml/i.test(tag)) {
+    tag = `_${tag}`
+  }
+  return tag
+}
+
 export function useJsonFormatter() {
+  const { t, locale } = useI18n()
   const { toast } = useToast()
+  const tr = (zh: string, en: string) => (locale.value.startsWith('zh') ? zh : en)
 
   const content = ref('')
   const error = ref('')
@@ -11,21 +33,45 @@ export function useJsonFormatter() {
 
   function handleMount(editor: any) {
     editorRef.value = editor
-    editor.onDidPaste(() => {
+    editor.onDidPaste((e: any) => {
+      const model = editor.getModel?.()
+      if (!model || !e?.range) return
+
+      const fullRange = model.getFullModelRange()
+      const beforePaste = model.getValueInRange({
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: e.range.startLineNumber,
+        endColumn: e.range.startColumn
+      })
+      const afterPaste = model.getValueInRange({
+        startLineNumber: e.range.endLineNumber,
+        startColumn: e.range.endColumn,
+        endLineNumber: fullRange.endLineNumber,
+        endColumn: fullRange.endColumn
+      })
+
+      // 仅在粘贴前编辑器为空白时自动格式化，防止局部粘贴时误删注释或导致光标跳动
+      const wasEmptyBeforePaste = !beforePaste.trim() && !afterPaste.trim()
+      if (!wasEmptyBeforePaste) return
+
       setTimeout(() => {
-          try {
-            validateAndParse()
-            formatJson()
-          } catch (e) {
-            // Ignore
-          }
-      }, 100)
+        // 若粘贴的是带注释的 JSON5，保留原样除非用户手动点击“格式化/去除注释”
+        if (/^\s*\/\/|\/\*|\n\s*\/\//.test(content.value)) return
+        try {
+          const parsed = validateAndParse()
+          content.value = JSON.stringify(parsed, null, 2)
+          error.value = ''
+        } catch {
+          // 粘贴非 JSON 片段时静默忽略
+        }
+      }, 60)
     })
   }
 
   function validateAndParse() {
     if (!content.value.trim()) {
-      throw new Error('请输入JSON数据')
+      throw new Error(tr('请输入 JSON 数据', 'Please enter JSON data'))
     }
     try {
       return JSON5.parse(content.value)
@@ -59,11 +105,28 @@ export function useJsonFormatter() {
 
   async function copyText(text: string, successMessage: string) {
     try {
-      await navigator.clipboard.writeText(text)
+      const res: unknown = await copyToClipboard(text)
+      if (res === false) throw new Error('Copy failed')
       toast({ title: successMessage, variant: 'success', duration: 2000 })
-    } catch (err) {
-      toast({ title: '复制失败', variant: 'destructive', duration: 2000 })
+    } catch {
+      toast({
+        title: tr('复制失败', 'Failed to copy'),
+        variant: 'destructive',
+        duration: 2000
+      })
     }
+  }
+
+  function copyJson() {
+    if (!content.value.trim()) {
+      toast({
+        title: tr('没有可复制的内容', 'Nothing to copy'),
+        variant: 'warning',
+        duration: 2000
+      })
+      return
+    }
+    copyText(content.value, t('common.copied'))
   }
 
   function minifyAndCopy() {
@@ -71,7 +134,7 @@ export function useJsonFormatter() {
     try {
       const parsed = validateAndParse()
       const minified = JSON.stringify(parsed)
-      copyText(minified, 'JSON压缩并复制成功')
+      copyText(minified, tr('JSON 压缩并复制成功', 'Minified JSON copied'))
     } catch (e) {
       error.value = (e as Error).message
     }
@@ -83,53 +146,70 @@ export function useJsonFormatter() {
       const parsed = validateAndParse()
       const minified = JSON.stringify(parsed)
       const escaped = JSON.stringify(minified)
-      copyText(escaped, '压缩并转义复制成功')
+      copyText(escaped, tr('压缩并转义复制成功', 'Minified & escaped JSON copied'))
     } catch (e) {
       error.value = (e as Error).message
     }
   }
 
-  function toXml(obj: any, indent: number = 0): string {
+  function toXml(obj: any, indent = 0): string {
     const spaces = '  '.repeat(indent)
-    if (obj === null) return ''
-    
+    if (obj === null || obj === undefined) return ''
+
     if (typeof obj !== 'object') {
-      return `${obj}`
+      return `${spaces}${escapeXml(String(obj))}`
     }
-    
+
     let xml = ''
-    
+
     if (Array.isArray(obj)) {
-      // Root array or nested array passed directly
-      obj.forEach(item => {
-        if (typeof item === 'object') {
-           xml += `${spaces}<item>\n${toXml(item, indent + 1)}\n${spaces}</item>\n`
+      obj.forEach((item) => {
+        if (item === null || item === undefined) {
+          xml += `${spaces}<item />\n`
+        } else if (typeof item === 'object') {
+          const inner = toXml(item, indent + 1)
+          xml += inner
+            ? `${spaces}<item>\n${inner}\n${spaces}</item>\n`
+            : `${spaces}<item />\n`
         } else {
-           xml += `${spaces}<item>${item}</item>\n`
+          xml += `${spaces}<item>${escapeXml(String(item))}</item>\n`
         }
       })
     } else {
-        Object.keys(obj).forEach(key => {
-            const value = obj[key]
-            // Clean key for XML tag name (basic sanitation)
-            const keyTag = key.replace(/[^a-zA-Z0-9_]/g, '_')
-            
-            if (Array.isArray(value)) {
-                value.forEach(item => {
-                    if (typeof item === 'object') {
-                         xml += `${spaces}<${keyTag}>\n${toXml(item, indent + 1)}\n${spaces}</${keyTag}>\n`
-                    } else {
-                         xml += `${spaces}<${keyTag}>${item}</${keyTag}>\n`
-                    }
-                })
-            } else if (typeof value === 'object' && value !== null) {
-                xml += `${spaces}<${keyTag}>\n${toXml(value, indent + 1)}\n${spaces}</${keyTag}>\n`
-            } else {
-                xml += `${spaces}<${keyTag}>${value}</${keyTag}>\n`
-            }
-        })
+      Object.keys(obj).forEach((key) => {
+        const value = obj[key]
+        const keyTag = sanitizeXmlTag(key)
+
+        if (value === null || value === undefined) {
+          xml += `${spaces}<${keyTag} />\n`
+        } else if (Array.isArray(value)) {
+          if (value.length === 0) {
+            xml += `${spaces}<${keyTag} />\n`
+          } else {
+            value.forEach((item) => {
+              if (item === null || item === undefined) {
+                xml += `${spaces}<${keyTag} />\n`
+              } else if (typeof item === 'object') {
+                const inner = toXml(item, indent + 1)
+                xml += inner
+                  ? `${spaces}<${keyTag}>\n${inner}\n${spaces}</${keyTag}>\n`
+                  : `${spaces}<${keyTag} />\n`
+              } else {
+                xml += `${spaces}<${keyTag}>${escapeXml(String(item))}</${keyTag}>\n`
+              }
+            })
+          }
+        } else if (typeof value === 'object') {
+          const inner = toXml(value, indent + 1)
+          xml += inner
+            ? `${spaces}<${keyTag}>\n${inner}\n${spaces}</${keyTag}>\n`
+            : `${spaces}<${keyTag} />\n`
+        } else {
+          xml += `${spaces}<${keyTag}>${escapeXml(String(value))}</${keyTag}>\n`
+        }
+      })
     }
-    
+
     return xml.trimEnd()
   }
 
@@ -137,77 +217,86 @@ export function useJsonFormatter() {
     error.value = ''
     try {
       const parsed = validateAndParse()
-      let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<root>\n'
-      xml += toXml(parsed, 1)
-      xml += '\n</root>'
-      copyText(xml, '转XML并复制成功')
+      const body = toXml(parsed, 1)
+      const xml = body
+        ? `<?xml version="1.0" encoding="UTF-8"?>\n<root>\n${body}\n</root>`
+        : `<?xml version="1.0" encoding="UTF-8"?>\n<root />`
+      copyText(xml, tr('转 XML 并复制成功', 'Converted to XML and copied'))
     } catch (e) {
       error.value = (e as Error).message
     }
   }
 
-  function generateInterfaces(obj: any, rootName: string = 'RootObject'): string {
-      const interfaces: Record<string, string> = {}
-      
-      function traverse(currentObj: any, name: string) {
-          if (typeof currentObj !== 'object' || currentObj === null) return
+  function generateInterfaces(obj: any, rootName = 'RootObject'): string {
+    const interfaces: Record<string, string> = {}
 
-          let interfaceBody = `export interface ${name} {\n`
-          
-          Object.keys(currentObj).forEach(key => {
-              const value = currentObj[key]
-              const valueType = typeof value
-              let typeStr = 'any'
-              
-              if (value === null) {
-                  typeStr = 'any'
-              } else if (Array.isArray(value)) {
-                   if (value.length > 0 && typeof value[0] === 'object') {
-                       const childName = name + capitalize(key) + 'Item'
-                       traverse(value[0], childName)
-                       typeStr = `${childName}[]`
-                   } else if (value.length > 0) {
-                       typeStr = `${typeof value[0]}[]`
-                   } else {
-                       typeStr = 'any[]'
-                   }
-              } else if (valueType === 'object') {
-                  const childName = name + capitalize(key)
-                  traverse(value, childName)
-                  typeStr = childName
-              } else {
-                  typeStr = valueType
-              }
-              
-              interfaceBody += `\n  ${key}: ${typeStr};\n`
-          })
-          
-          interfaceBody += '}\n\n'
-          interfaces[name] = interfaceBody
-      }
-      
-      function capitalize(s: string) {
-          return s.charAt(0).toUpperCase() + s.slice(1)
+    function capitalize(s: string) {
+      const cleaned = s.replace(/[^a-zA-Z0-9_$]/g, '_')
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+    }
+
+    function formatPropKey(k: string): string {
+      return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(k) ? k : JSON.stringify(k)
+    }
+
+    function traverse(currentObj: any, name: string) {
+      if (typeof currentObj !== 'object' || currentObj === null || Array.isArray(currentObj)) {
+        return
       }
 
-      if (Array.isArray(obj)) {
-        if (obj.length > 0 && typeof obj[0] === 'object') {
-            traverse(obj[0], rootName)
+      let interfaceBody = `export interface ${name} {\n`
+
+      Object.keys(currentObj).forEach((key) => {
+        const value = currentObj[key]
+        let typeStr = 'any'
+
+        if (value === null || value === undefined) {
+          typeStr = 'any'
+        } else if (Array.isArray(value)) {
+          const firstNonNull = value.find((item) => item !== null && item !== undefined)
+          if (firstNonNull === undefined) {
+            typeStr = 'any[]'
+          } else if (typeof firstNonNull === 'object' && !Array.isArray(firstNonNull)) {
+            const childName = name + capitalize(key) + 'Item'
+            traverse(firstNonNull, childName)
+            typeStr = `${childName}[]`
+          } else {
+            typeStr = `${typeof firstNonNull}[]`
+          }
+        } else if (typeof value === 'object') {
+          const childName = name + capitalize(key)
+          traverse(value, childName)
+          typeStr = childName
         } else {
-            // If array of primitives or empty, we can't generate an interface for the "RootObject" 
-            // in the same way, but usually tools expect object input or generate interface for items.
-            // Return simple type alias if needed, or just empty if strict.
-            // But for user experience, let's try to find first object.
-            const firstObj = obj.find(i => typeof i === 'object' && i !== null)
-            if (firstObj) {
-                traverse(firstObj, rootName)
-            }
+          typeStr = typeof value
         }
-      } else if (typeof obj === 'object') {
-          traverse(obj, rootName)
+
+        interfaceBody += `  ${formatPropKey(key)}: ${typeStr};\n`
+      })
+
+      interfaceBody += '}\n\n'
+      interfaces[name] = interfaceBody
+    }
+
+    if (Array.isArray(obj)) {
+      const firstObj = obj.find(
+        (i) => typeof i === 'object' && i !== null && !Array.isArray(i)
+      )
+      if (firstObj) {
+        traverse(firstObj, rootName)
+        return (
+          Object.values(interfaces).reverse().join('') +
+          `export type ${rootName}List = ${rootName}[];\n`
+        )
       }
-      
+      const firstPrim = obj.find((i) => i !== null && i !== undefined)
+      return `export type ${rootName} = ${firstPrim !== undefined ? typeof firstPrim : 'any'}[];\n`
+    } else if (typeof obj === 'object' && obj !== null) {
+      traverse(obj, rootName)
       return Object.values(interfaces).reverse().join('')
+    }
+
+    return `export type ${rootName} = ${obj === null ? 'null' : typeof obj};\n`
   }
 
   function jsonToTsAndCopy() {
@@ -215,14 +304,7 @@ export function useJsonFormatter() {
     try {
       const parsed = validateAndParse()
       const ts = generateInterfaces(parsed)
-      if (!ts) {
-         // Fallback or message if no interface generated (e.g. empty array or primitive)
-         if (Array.isArray(parsed) && parsed.length === 0) {
-             copyText('type RootObject = any[];', '转TypeScript并复制成功')
-             return
-         }
-      }
-      copyText(ts, '转TypeScript并复制成功')
+      copyText(ts, tr('转 TypeScript 并复制成功', 'Converted to TypeScript and copied'))
     } catch (e) {
       error.value = (e as Error).message
     }
@@ -232,7 +314,7 @@ export function useJsonFormatter() {
     content.value = `{
   "name": "John Doe",
   "age": 30,
-  // This is a comment
+  // JSON5 comment example
   "email": "john@example.com",
   "address": {
     "street": "123 Main St",
@@ -246,7 +328,7 @@ export function useJsonFormatter() {
   ],
   "isActive": true
 }`
-    setTimeout(formatJson, 100)
+    formatJson()
   }
 
   function clear() {
@@ -259,6 +341,7 @@ export function useJsonFormatter() {
     error,
     handleMount,
     formatJson,
+    copyJson,
     removeComments,
     foldAll,
     unfoldAll,

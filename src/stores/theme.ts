@@ -3,52 +3,64 @@ import { ref, watch } from 'vue'
 
 export type Theme = 'light' | 'dark' | 'system'
 
+const VALID_THEMES: Theme[] = ['light', 'dark', 'system']
+
+function readStoredTheme(): Theme {
+  try {
+    const raw = localStorage.getItem('theme')
+    if (raw && VALID_THEMES.includes(raw as Theme)) {
+      return raw as Theme
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'system'
+}
+
 export const useThemeStore = defineStore('theme', () => {
-  const theme = ref<Theme>('system')
+  const theme = ref<Theme>(readStoredTheme())
   const actualTheme = ref<'light' | 'dark'>('light')
 
-  // 从localStorage加载主题
-  const storedTheme = localStorage.getItem('theme') as Theme | null
-  if (storedTheme) {
-    theme.value = storedTheme
-  }
+  const mediaQuery =
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null
 
-  // 监听系统主题变化
-  const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-  
   function updateActualTheme() {
     if (theme.value === 'system') {
-      actualTheme.value = mediaQuery.matches ? 'dark' : 'light'
+      actualTheme.value = mediaQuery?.matches ? 'dark' : 'light'
     } else {
       actualTheme.value = theme.value
     }
-    
-    // 更新DOM
-    if (actualTheme.value === 'dark') {
-      document.documentElement.classList.add('dark')
-    } else {
-      document.documentElement.classList.remove('dark')
+
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', actualTheme.value === 'dark')
     }
   }
 
-  mediaQuery.addEventListener('change', updateActualTheme)
+  mediaQuery?.addEventListener('change', updateActualTheme)
 
-  // 监听主题变化
-  watch(theme, (newTheme) => {
-    localStorage.setItem('theme', newTheme)
-    updateActualTheme()
-  }, { immediate: true })
+  watch(
+    theme,
+    (newTheme) => {
+      try {
+        localStorage.setItem('theme', newTheme)
+      } catch {
+        // Ignore storage write errors
+      }
+      updateActualTheme()
+    },
+    { immediate: true },
+  )
 
   function setTheme(newTheme: Theme) {
-    theme.value = newTheme
+    if (VALID_THEMES.includes(newTheme)) {
+      theme.value = newTheme
+    }
   }
 
   function toggleTheme() {
-    if (actualTheme.value === 'light') {
-      theme.value = 'dark'
-    } else {
-      theme.value = 'light'
-    }
+    theme.value = actualTheme.value === 'light' ? 'dark' : 'light'
   }
 
   return {
@@ -58,4 +70,3 @@ export const useThemeStore = defineStore('theme', () => {
     toggleTheme,
   }
 })
-

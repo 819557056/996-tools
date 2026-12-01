@@ -43,17 +43,27 @@ function localHanziStrokeData(): Plugin {
         } catch {
           response.statusCode = 404
           response.end()
+          return
         }
       })
     },
   }
 }
 
-// https://vitejs.dev/config/
 export default defineConfig({
-  // Prebundle the SSL Worker's dependencies before the first generation, so
-  // Vite does not discover them mid-operation and reload the current page.
-  optimizeDeps: { include: ['pkijs', 'asn1js', 'sm-crypto', 'ipaddr.js', 'jsbn', '@lapo/asn1js', '@lapo/asn1js/base64.js', '@lapo/asn1js/hex.js', '@lapo/asn1js/defs.js'] },
+  optimizeDeps: {
+    include: [
+      'pkijs',
+      'asn1js',
+      'sm-crypto',
+      'ipaddr.js',
+      'jsbn',
+      '@lapo/asn1js',
+      '@lapo/asn1js/base64.js',
+      '@lapo/asn1js/hex.js',
+      '@lapo/asn1js/defs.js',
+    ],
+  },
   plugins: [
     vue(),
     VueI18n({
@@ -61,68 +71,66 @@ export default defineConfig({
       compositionOnly: true,
       fullInstall: true,
       strictMessage: false,
-      include: [
-        resolve(__dirname, 'locales/**'),
-      ],
+      include: [resolve(__dirname, 'locales/**')],
     }),
-    // 构建阶段生成 gzip / br 压缩资源，配合 Nginx gzip_static 使用
     viteCompression({
       algorithm: 'gzip',
       ext: '.gz',
       threshold: 1024,
     }),
-    viteCompression({
-      algorithm: 'brotliCompress',
-      ext: '.br',
-      threshold: 1024,
-    }),
     localHanziStrokeData(),
   ],
   define: {
-    // 为 @iarna/toml 等 Node.js 包提供浏览器环境兼容性
-    'global': 'globalThis',
+    global: 'globalThis',
   },
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url))
-    }
+    alias: [
+      {
+        find: '@guolao/vue-monaco-editor-raw',
+        replacement: resolve(__dirname, 'node_modules/@guolao/vue-monaco-editor/lib/es/index.js'),
+      },
+      {
+        find: /^@guolao\/vue-monaco-editor$/,
+        replacement: fileURLToPath(new URL('./src/lib/monaco-setup.ts', import.meta.url)),
+      },
+      {
+        find: '@',
+        replacement: fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    ],
+  },
+  esbuild: {
+    pure: ['console.log', 'console.debug'],
+    drop: ['debugger'],
   },
   build: {
-    // Copy ordinary public files after compression; the stroke files are copied afterward
-    // so 9,575 small JSON files do not enter the existing compression plugins.
     copyPublicDir: false,
-    // 这个选项就是控制 Minification 的开关
-    // 'terser' 是默认值，表示使用 Terser 进行压缩
-    // 'esbuild' 是另一个选项，压缩速度更快，但压缩率略低于 Terser
-    // false 则可以完全禁用压缩，通常只在调试生产环境构建问题时使用
-    minify: 'terser',
-    // 当 minify: 'terser' 时，可以通过这个选项来配置 Terser 的行为
-    terserOptions: {
-      compress: {
-        // 生产环境中移除 console.log 输出
-        drop_console: true,
-        // 生产环境中移除 debugger
-        drop_debugger: true,
-      },
-      // 可以进一步配置其他选项，例如 mangle (混淆变量名) 等
-      // mangle: { ... }
-    },
+    minify: 'esbuild',
     rollupOptions: {
       output: {
-        // 将体积较大的第三方库拆分到独立 chunk，避免普通工具页面加载 PKI/编辑器等重依赖
-        manualChunks: {
-          monaco: ['monaco-editor', '@guolao/vue-monaco-editor'],
-          pki: ['node-forge'],
-          qrcode: ['qr-code-styling'],
+        manualChunks(id) {
+          if (id.startsWith('\0')) {
+            return 'runtime-helpers'
+          }
+          if (id.includes('?worker')) {
+            return undefined
+          }
+          if (id.includes('node_modules/monaco-editor') || id.includes('monaco-editor/esm/')) {
+            return 'monaco'
+          }
+          if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) {
+            return 'echarts'
+          }
+          if (id.includes('node_modules/node-forge')) {
+            return 'pki'
+          }
+          if (id.includes('node_modules/qr-code-styling')) {
+            return 'qrcode'
+          }
         },
-        // 为所有资源文件添加内容哈希，实现缓存失效策略
-        // 当文件内容改变时，哈希值改变，浏览器会请求新文件
         chunkFileNames: 'assets/js/[name]-[hash].js',
         entryFileNames: 'assets/js/[name]-[hash].js',
         assetFileNames: (assetInfo) => {
-          // 根据文件类型分类存放并添加哈希
-          const info = assetInfo.name?.split('.') || []
-          const ext = info[info.length - 1]
           if (/\.(png|jpe?g|gif|svg|webp|ico)$/i.test(assetInfo.name || '')) {
             return 'assets/images/[name]-[hash].[ext]'
           }
@@ -139,6 +147,6 @@ export default defineConfig({
   },
   server: {
     port: 3000,
-    open: true
-  }
+    open: true,
+  },
 })

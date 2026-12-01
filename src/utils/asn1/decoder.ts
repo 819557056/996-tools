@@ -100,13 +100,15 @@ function decodeText(text: string, format: Asn1Request['format']): DecodedInput {
 }
 
 function resolveOidInfo(oid: string, lapoFallback: string, industry: IndustryType = 'standard') {
+  if (industry === 'tax' && TAX_OID_MAP[oid]) {
+    return { oidName: TAX_OID_MAP[oid], oidDescription: '税务行业扩展 OID' }
+  }
+  if (industry === 'customs' && CUSTOMS_OID_MAP[oid]) {
+    return { oidName: CUSTOMS_OID_MAP[oid], oidDescription: '海关行业扩展 OID' }
+  }
   const meta = getOidMetadata(oid, industry)
   if (meta.known) {
     return { oidName: meta.name, oidDescription: meta.description }
-  }
-  if (industry === 'standard') {
-    if (TAX_OID_MAP[oid]) return { oidName: `${TAX_OID_MAP[oid]} (税务)`, oidDescription: '税务行业扩展 OID' }
-    if (CUSTOMS_OID_MAP[oid]) return { oidName: `${CUSTOMS_OID_MAP[oid]} (海关)`, oidDescription: '海关行业扩展 OID' }
   }
   return { oidName: lapoFallback, oidDescription: undefined }
 }
@@ -268,7 +270,7 @@ function collectBookmarks(rootNode: Asn1Node, rootIndex: number, nodeById: Map<s
 export function decodeAsn1(request: Asn1Request): Asn1Result {
   const started = performance.now()
   const industry = request.industry || 'standard'
-  if ((request.text?.length || request.bytes?.length || 0) > ASN1_MAX_BYTES) {
+  if ((request.bytes?.length || 0) > ASN1_MAX_BYTES || (request.text?.length || 0) > ASN1_MAX_BYTES * 4) {
     throw new Error('数据超过 2 MB，请选择较小的 ASN.1 文件。')
   }
   let input: DecodedInput
@@ -280,6 +282,9 @@ export function decodeAsn1(request: Asn1Request): Asn1Result {
     input = decodeText(request.text || '', request.format)
   }
   if (!input.bytes.length) throw new Error('没有可解析的字节，请检查数据内容。')
+  if (input.bytes.length > ASN1_MAX_BYTES) {
+    throw new Error('解码后数据超过 2 MB，请选择较小的 ASN.1 文件。')
+  }
 
   const roots: ASN1[] = []
   let offset = 0

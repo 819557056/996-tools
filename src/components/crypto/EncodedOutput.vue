@@ -118,7 +118,7 @@ function download() {
     </p>
     <textarea :value="result.text" readonly :rows="rows" :aria-label="`${label} ${encoding}`" wrap="off" spellcheck="false"
       class="w-full min-w-0 rounded-md border border-input bg-muted/30 px-3 py-2 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring overflow-x-auto" />
-    <p v-if="result.error" role="alert" class="text-sm text-red-600 break-all">{{ t('cryptoOutput.invalid') }}: {{ result.error }}</p>
+    <p v-if="result.error" role="alert" class="text-sm text-red-600 dark:text-red-400 break-all">{{ t('cryptoOutput.invalid') }}: {{ result.error }}</p>
   </component>
 </template>
 

@@ -45,7 +45,7 @@
 .ssl-input { width: 100%; min-width: 0; height: 39px; padding: 8px 11px; color: hsl(var(--foreground)); background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 5px; font-size: 13px; line-height: 21px; }
 .ssl-input::placeholder { color: hsl(var(--muted-foreground)); font-size: 12px; }
 .ssl-input:hover { border-color: hsl(var(--border)); }
-.ssl-input[aria-invalid="true"], .ssl-dropzone[aria-invalid="true"] { border-color: hsl(var(--border)); }
+.ssl-input[aria-invalid="true"], .ssl-dropzone[aria-invalid="true"] { border-color: #dc2626; }
 .ssl-address-input { display: flex; align-items: center; }
 .ssl-address-input > span { display: flex; align-items: center; gap: 7px; align-self: stretch; padding: 0 12px; color: hsl(var(--muted-foreground)); background: hsl(var(--muted)); border: 1px solid hsl(var(--border)); border-right: 0; border-radius: 5px 0 0 5px; font-size: 12px; }
 .ssl-address-input > input { border-radius: 0 5px 5px 0; font-family: Consolas, 'SFMono-Regular', monospace; font-size: 13px; }
@@ -100,7 +100,7 @@
 .ssl-import-tabs button { padding: 6px 0; color: var(--ssl-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; font-size: 12px; }
 .ssl-import-tabs button.active { color: var(--ssl-blue); border-bottom-color: var(--ssl-blue); }
 .ssl-dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 100%; padding: 22px 15px; color: hsl(var(--foreground)); background: hsl(var(--muted)); border: 1px dashed hsl(var(--border)); border-radius: 6px; }
-.ssl-dropzone:hover { border-color: var(--ssl-blue); background: hsl(var(--muted)); }
+.ssl-dropzone:hover, .ssl-dropzone.dragging { border-color: var(--ssl-blue); background: color-mix(in srgb, var(--ssl-blue) 8%, hsl(var(--muted))); }
 .ssl-dropzone > .lucide { margin-bottom: 5px; font-size: 23px; }
 .ssl-dropzone strong { max-width: 100%; font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
 .ssl-dropzone > span:last-child { color: var(--ssl-muted); font-size: 12px; }
@@ -402,16 +402,21 @@
 .ssl-primary-button:hover { background: hsl(var(--primary) / .9); border-color: hsl(var(--primary)); }
 .ssl-step.current .ssl-step-number { color: hsl(var(--primary-foreground)); }
 .ssl-local-label, .ssl-success-label, .ssl-verification-details li, .ssl-generation-progress li.done { color: var(--ssl-green); }
-.ssl-error, .ssl-generation-error { color: hsl(var(--destructive)); }
-.ssl-generation-error { background: hsl(var(--destructive) / .05); border-color: hsl(var(--destructive) / .3); }
+.ssl-error, .ssl-generation-error { color: #dc2626; }
+.ssl-generation-error { background: rgb(220 38 38 / .06); border-color: rgb(220 38 38 / .35); }
 .ssl-progress-dot { border-color: currentColor; }
 .ssl-generation-progress li.active .ssl-progress-dot { background: currentColor; }
-.ssl-certificate-preview::before { background: hsl(var(--primary)); }
-.ssl-certificate-seal, .ssl-review-icon, .ssl-root-preview-icon, .ssl-result-symbol { color: hsl(var(--primary)); background: hsl(var(--primary) / .06); }
-.ssl-root-options .selected, .ssl-scenario.selected strong { color: hsl(var(--primary)); }
+.ssl-certificate-preview::before { background: var(--ssl-blue); }
+.ssl-certificate-seal, .ssl-review-icon, .ssl-root-preview-icon, .ssl-result-symbol { color: var(--ssl-blue); background: color-mix(in srgb, var(--ssl-blue) 10%, transparent); }
+.ssl-root-options .selected, .ssl-scenario.selected strong { color: var(--ssl-blue); }
 .ssl-spin { animation: ssl-spin 1s linear infinite; }
 @keyframes ssl-spin { to { transform: rotate(360deg); } }
-:global(.dark .ssl-workspace) { --ssl-green: #6bbb97; }
+:global(.dark .ssl-workspace) { --ssl-blue: #60a5fa; --ssl-green: #6bbb97; }
+:global(.dark .ssl-workspace) .ssl-error, :global(.dark .ssl-workspace) .ssl-generation-error { color: #f87171; }
+:global(.dark .ssl-workspace) .ssl-generation-error { background: rgb(127 29 29 / .28); border-color: rgb(248 113 113 / .45); }
+:global(.dark .ssl-workspace) :is(.ssl-input[aria-invalid="true"], .ssl-dropzone[aria-invalid="true"]) { border-color: #f87171; }
+:global(.dark .ssl-workspace) .ssl-step.current .ssl-step-number { color: #0f172a; background: var(--ssl-blue); border-color: var(--ssl-blue); }
+:global(.dark .ssl-workspace) .selected { border-color: var(--ssl-blue); background: color-mix(in srgb, var(--ssl-blue) 12%, transparent); }
 @media (max-width: 1023px) and (min-width: 701px) { .ssl-layout { grid-template-columns: minmax(0, 1fr) 270px; } .ssl-aside { display: block; position: sticky; } }
 @media (max-width: 700px) { .ssl-stage-footer { flex-wrap: wrap; } .ssl-page-header h1 { font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .ssl-spin { animation: none; } }

@@ -2,32 +2,45 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { toolsData } from '@/lib/tools-data'
 
+function persistFavorites(items: Iterable<string>) {
+  try {
+    localStorage.setItem('favorites', JSON.stringify([...items]))
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export const useFavoritesStore = defineStore('favorites', () => {
   const favorites = ref<Set<string>>(new Set())
 
-  // 从localStorage加载收藏
-  const stored = localStorage.getItem('favorites')
-  if (stored) {
-    try {
+  try {
+    const stored = localStorage.getItem('favorites')
+    if (stored) {
       const parsed = JSON.parse(stored)
-      if (!Array.isArray(parsed)) throw new Error('Invalid favorites format')
-      favorites.value = new Set(parsed.filter((key): key is string => typeof key === 'string')
-        .map(key => key === 'pkiWorkbench' ? 'csrCreate' : key === 'pdfSeal' ? 'pdfVerify' : key)
-        .filter(key => Object.prototype.hasOwnProperty.call(toolsData, key)))
-      localStorage.setItem('favorites', JSON.stringify([...favorites.value]))
-    } catch (e) {
-      console.error('Failed to load favorites:', e)
+      if (Array.isArray(parsed)) {
+        favorites.value = new Set(
+          parsed
+            .filter((key): key is string => typeof key === 'string')
+            .map(key => (key === 'pkiWorkbench' ? 'csrCreate' : key === 'pdfSeal' ? 'pdfVerify' : key))
+            .filter(key => Object.prototype.hasOwnProperty.call(toolsData, key)),
+        )
+        persistFavorites(favorites.value)
+      }
     }
+  } catch (e) {
+    console.error('Failed to load favorites:', e)
   }
 
   function toggleFavorite(toolKey: string) {
-    if (favorites.value.has(toolKey)) {
-      favorites.value.delete(toolKey)
+    if (!Object.prototype.hasOwnProperty.call(toolsData, toolKey)) return
+    const next = new Set(favorites.value)
+    if (next.has(toolKey)) {
+      next.delete(toolKey)
     } else {
-      favorites.value.add(toolKey)
+      next.add(toolKey)
     }
-    // 保存到localStorage
-    localStorage.setItem('favorites', JSON.stringify([...favorites.value]))
+    favorites.value = next
+    persistFavorites(next)
   }
 
   function isFavorite(toolKey: string): boolean {
@@ -43,4 +56,3 @@ export const useFavoritesStore = defineStore('favorites', () => {
     isFavorite,
   }
 })
-

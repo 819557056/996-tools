@@ -108,7 +108,7 @@
 
         <div v-if="!loading && (skipped.length || inputLimited || failure)" class="preview-warning" role="status">
           <span v-if="inputLimited">{{ t('tools.strokeWorksheet.limitWarning') }}</span>
-          <span v-if="skipped.length">{{ t('tools.strokeWorksheet.unsupported') }} {{ skipped.join('、') }}</span>
+          <span v-if="skipped.length">{{ t('tools.strokeWorksheet.unsupported') }} {{ skipped.join(skippedSeparator) }}</span>
           <span v-if="failure && pages.length">{{ t('tools.strokeWorksheet.partialFailure') }}</span>
         </div>
         <div v-if="loading" class="preview-state" role="status">{{ t('tools.strokeWorksheet.loading') }}</div>
@@ -144,7 +144,8 @@ import WorksheetPage from './WorksheetPage.vue'
 import { getColumnCount, layoutWorksheet } from './worksheet'
 import type { GridStyle, StrokeGlyph, WorksheetCharacter, WorksheetPage as Page } from './worksheet'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const skippedSeparator = computed(() => (locale.value.startsWith('zh') ? '、' : ', '))
 const cellSizes = [12, 14, 16, 18, 20, 24]
 const rowOptions = [0, 1, 2]
 const gridStyles: { value: GridStyle; label: string }[] = [
@@ -209,9 +210,9 @@ watch(input, (value, _oldValue, onCleanup) => {
           return
         }
         if (!response.ok) throw new Error(`Stroke data HTTP ${response.status}`)
-        if (!response.headers.get('content-type')?.includes('application/json')) {
-          glyphCache.set(character, null)
-          return
+        const contentType = response.headers.get('content-type') || ''
+        if (contentType.includes('text/html') || !contentType.includes('application/json')) {
+          throw new Error('Unexpected stroke data content-type')
         }
         const data: unknown = await response.json()
         if (!isStrokeGlyph(data)) {
@@ -219,7 +220,7 @@ watch(input, (value, _oldValue, onCleanup) => {
           return
         }
         glyphCache.set(character, data)
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) loadFailed = true
       }
     }))
@@ -317,6 +318,14 @@ function printWorksheet() {
 .page-item { width: min(100%, 620px); }
 .page-caption { display: block; margin-bottom: 9px; text-align: center; color: #667789; font-size: 12px; }
 .page-paper { overflow: hidden; background: #fff; box-shadow: 0 3px 12px #25384b1c, 0 0 0 1px #dbe2e9; }
+
+:global(.dark) .heading-icon { border-color: #2c4a6b; background: #172a3f; color: #7ab8f5; }
+:global(.dark) .choice.active { color: #93c5fd; border-color: #3b82f6; background: #1e3a5f; }
+:global(.dark) .data-note a { color: #60a5fa; }
+:global(.dark) .preview-warning { border-bottom-color: #5c451c; background: #2c2210; color: #fcd34d; }
+:global(.dark) .page-stack { background: #181c22; }
+:global(.dark) .page-caption { color: #94a3b8; }
+
 @media (max-width: 920px) { .tool-layout { grid-template-columns: 1fr; } .settings-panel { display: grid; grid-template-columns: 1fr 1fr; align-items: start; } .settings-panel > .setting-group:first-child, .settings-panel > .setting-pair, .settings-panel > .header-setting, .settings-panel > .data-note { grid-column: 1 / -1; } }
 @media (max-width: 600px) { .tool-heading { align-items: flex-start; } .tool-heading h1 { font-size: 22px; } .settings-panel { display: flex; padding: 17px; } .preview-toolbar { padding: 14px; } .page-stack { padding: 13px; } }
 </style>
@@ -325,11 +334,11 @@ function printWorksheet() {
 @media screen { #worksheet-print { display: none; } }
 @media print {
   @page { size: A4 portrait; margin: 0; }
-  html, body { width: 210mm !important; margin: 0 !important; padding: 0 !important; }
+  html, body { width: 210mm !important; height: auto !important; overflow: visible !important; background: #fff !important; margin: 0 !important; padding: 0 !important; }
   body > :not(#worksheet-print) { display: none !important; }
   #worksheet-print { display: block !important; width: 210mm; margin: 0; padding: 0; }
-  #worksheet-print .print-page { width: 210mm; height: 297mm; overflow: hidden; break-after: page; page-break-after: always; }
+  #worksheet-print .print-page { width: 210mm; height: 296.8mm; overflow: hidden; break-after: page; page-break-after: always; }
   #worksheet-print .print-page:last-child { break-after: auto; page-break-after: auto; }
-  #worksheet-print .worksheet-svg { width: 210mm !important; height: 297mm !important; }
+  #worksheet-print .worksheet-svg { width: 210mm !important; height: 296.8mm !important; }
 }
 </style>

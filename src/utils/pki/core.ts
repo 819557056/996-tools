@@ -310,7 +310,30 @@ export async function verifyData(cert: p.Certificate, content: Uint8Array, signa
   const kind = algorithm(cert.subjectPublicKeyInfo)
   if (mode === 'SM2') {
     if (kind !== 'SM2') throw new Error('签名算法与证书不匹配 / Algorithm does not match certificate')
-    return sm2.doVerifySignature(Array.from(content), bytesToHex(signature), smPublic(cert.subjectPublicKeyInfo), { hash: true, der: signature.length !== 64, userId })
+    if (!signature.length) return false
+    let rawHex = ''
+    if (signature[0] === 0x30) {
+      try {
+        readDsaSignature(signature)
+        const { r, s } = decodeSm2SignatureDer(signature)
+        if (bytesToHex(encodeSm2SignatureDer({ r, s })) !== bytesToHex(signature)) {
+          return false
+        }
+        rawHex = bytesToHex(r) + bytesToHex(s)
+      } catch {
+        if (signature.length === 64) rawHex = bytesToHex(signature)
+        else return false
+      }
+    } else if (signature.length === 64) {
+      rawHex = bytesToHex(signature)
+    } else {
+      return false
+    }
+    const order = BigInt('0xfffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123')
+    const rVal = BigInt('0x' + rawHex.slice(0, 64))
+    const sVal = BigInt('0x' + rawHex.slice(64, 128))
+    if (rVal <= 0n || rVal >= order || sVal <= 0n || sVal >= order) return false
+    return sm2.doVerifySignature(Array.from(content), rawHex, smPublic(cert.subjectPublicKeyInfo), { hash: true, der: false, userId })
   }
   if (kind !== (mode.startsWith('RSA') ? 'RSA' : 'ECDSA')) throw new Error('签名算法与证书不匹配 / Algorithm does not match certificate')
   const alg = new p.AlgorithmIdentifier({ algorithmId: mode === 'ECDSA-SHA256' ? O.ecSign : mode === 'RSA-SHA256' ? O.rsaSign : '1.2.840.113549.1.1.10' })
@@ -324,13 +347,17 @@ export async function keyMatches(identity: Identity, cert: p.Certificate) {
     && (identity.algorithm === 'RSA' || bytesToHex(new Uint8Array(identity.publicInfo.algorithm.algorithmParams!.toBER(false))) === bytesToHex(new Uint8Array(info.algorithm.algorithmParams!.toBER(false))))
 }
 export function checkEncryptionCertificate(cert: p.Certificate) {
-  if (algorithm(cert.subjectPublicKeyInfo) === 'ECDSA') throw new Error('ECDSA 证书不能直接用于本工具的加密；请选择 RSA 或 SM2 / Select an RSA or SM2 encryption certificate')
+  const kind = algorithm(cert.subjectPublicKeyInfo)
+  if (kind === 'ECDSA') throw new Error('ECDSA 证书不能直接用于本工具的加密；请选择 RSA 或 SM2 / Select an RSA or SM2 encryption certificate')
   const now = new Date()
   if (now < cert.notBefore.value || now > cert.notAfter.value) throw new Error('加密证书不在有效期内 / Encryption certificate is outside validity')
   const usage = cert.extensions?.find(ext => ext.extnID === '2.5.29.15')
   if (usage) {
     const bits = schema(usage.extnValue.valueBlock.valueHexView)
-    if (!(bits instanceof a.BitString) || !(bits.valueBlock.valueHexView[0] & 0x20)) throw new Error('证书 KeyUsage 不允许密钥加密 / KeyUsage does not permit key encipherment')
+    const permittedMask = kind === 'SM2' ? (0x20 | 0x10) : 0x20
+    if (!(bits instanceof a.BitString) || !(bits.valueBlock.valueHexView[0] & permittedMask)) {
+      throw new Error('证书 KeyUsage 不允许密钥加密 / KeyUsage does not permit key encipherment')
+    }
   }
 }
 export async function encryptWithCertificate(cert: p.Certificate, content: Uint8Array): Promise<Uint8Array> {

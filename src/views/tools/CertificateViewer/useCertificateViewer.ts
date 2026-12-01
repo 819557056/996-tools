@@ -50,8 +50,26 @@ function buildDnFields(entries: CertificateDnEntry[]): CertificateExtensionField
   }))
 }
 
+const SAMPLE_SM2_CERT_PEM = `-----BEGIN CERTIFICATE-----
+MIICeDCCAh+gAwIBAgIUIOJDvYWS0Fu4zAGFh/Gny6yQon8wCgYIKoEcz1UBg3Uw
+QDEUMBIGA1UEAwwLU00yLVRlc3QtQ0ExDTALBgNVBAsMBHRlc3QxDDAKBgNVBAsM
+A3hjZjELMAkGA1UEBhMCY24wHhcNMjYxMDI5MDM0ODQ0WhcNMjcxMDI5MDM0ODQ0
+WjB5MRIwEAYDVQQDDAlsb2NhbGhvc3QxIDAeBgNVBAoMF+a1i+ivleWFrOWPuCzn
+oJTlj5Er57uEMRIwEAYDVQQLDAnlvIDlj5Hpg6gxCzAJBgNVBAYTAkNOMQ8wDQYD
+VQQIDAbmtZnmsZ8xDzANBgNVBAcMBuadreW3njBZMBMGByqGSM49AgEGCCqBHM9V
+AYItA0IABKXPl7ntmdm9CEJjXF6fM0RSjhOWgS9vof8PyzyxyZNl/f+EigJTa8TJ
+m5Ln3qGv+8sM0Sr4oM2c7GoSFnLciCqjgb0wgbowDAYDVR0TAQH/BAIwADAOBgNV
+HQ8BAf8EBAMCB4AwHQYDVR0OBBYEFCtNrw3ZIt6bh0hD4EiYXe4NY8fHMB8GA1Ud
+IwQYMBaAFNUZZJHy/HTAj7rh/rLsIoMyInjyMB0GA1UdJQQWMBQGCCsGAQUFBwMB
+BggrBgEFBQcDAjA7BgNVHREENDAygglsb2NhbGhvc3SCDSouZXhhbXBsZS5jb22H
+BH8AAAGHEAAAAAAAAAAAAAAAAAAAAAEwCgYIKoEcz1UBg3UDRwAwRAIgfq0n36rE
+gGbIKE3ecsW30O/g2bLwhSzFTmEN2aFWpD8CIH3VrVVXNpUxmFVfFi97hAn1OVFA
+ZMKePoICY3glevBm
+-----END CERTIFICATE-----`
+
 export function useCertificateViewer() {
   const { toast } = useToast()
+  let uploadVersion = 0
 
   // State
   const input = ref('')
@@ -361,6 +379,7 @@ export function useCertificateViewer() {
 
   // Functions
   const parseCert = () => {
+    uploadVersion++
     errorMessage.value = ''
     certificateInfo.value = null
     try {
@@ -374,21 +393,40 @@ export function useCertificateViewer() {
     }
   }
 
+  const loadSampleCert = () => {
+    uploadVersion++
+    inputMode.value = 'text'
+    fileName.value = ''
+    input.value = SAMPLE_SM2_CERT_PEM
+    parseCert()
+  }
+
   const handleFileUpload = async (file: File) => {
     if (!file) return
+    const currentVersion = ++uploadVersion
     errorMessage.value = ''
+    if (file.size > 5 * 1024 * 1024) {
+      const msg = '证书文件大小不能超过 5 MB'
+      errorMessage.value = msg
+      toast({ title: '文件过大', description: msg, variant: 'error' })
+      return
+    }
     fileName.value = file.name
     try {
-      certificateInfo.value = await parseCertificateFromFile(file, selectedIndustry.value)
+      const parsed = await parseCertificateFromFile(file, selectedIndustry.value)
+      if (currentVersion !== uploadVersion) return
+      certificateInfo.value = parsed
       showInput.value = false
       toast({ title: '文件解析成功', variant: 'success' })
     } catch (e: any) {
+      if (currentVersion !== uploadVersion) return
       errorMessage.value = e.message
       toast({ title: '解析失败', description: e.message, variant: 'error' })
     }
   }
 
   const clearAll = () => {
+    uploadVersion++
     input.value = ''
     certificateInfo.value = null
     fileName.value = ''
@@ -400,9 +438,14 @@ export function useCertificateViewer() {
     showInput.value = true
   }
 
-  const copyText = (text: string, label: string) => {
-    navigator.clipboard.writeText(text)
-    toast({ title: '已复制', description: label })
+  const copyText = async (text: string, label: string) => {
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      toast({ title: '已复制', description: label, variant: 'success' })
+    } catch {
+      toast({ title: '复制失败', description: '无法访问剪贴板', variant: 'error' })
+    }
   }
 
   const formatDate = (dateStr: string) => {
@@ -441,6 +484,7 @@ export function useCertificateViewer() {
     quickHighlights,
     selectDetail,
     parseCert,
+    loadSampleCert,
     handleFileUpload,
     clearAll,
     copyText,

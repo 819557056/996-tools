@@ -244,13 +244,31 @@ export async function verifyPayload(encoded: Uint8Array, content: Uint8Array, su
     return { format: 'RAW_SM2', valid: sm2Verify(hashSm3(content), encoded, selectedSm2Key(cert, options), options.userId), contentValid: true, certificates: cert ? [cert] : [], warnings: ['历史裸 SM2 格式，对 PDF 摘要作为 SM2 消息验签 / Legacy raw SM2 signature over the PDF digest'] }
   }
   if (fields.length < 4 || !(fields[0] instanceof a.Sequence)) throw new PdfUnsupported('不支持该国密 PDF 签名封装 / Unsupported GM PDF signature payload')
-  if (fields.length > 4) throw new PdfUnsupported('暂不支持带额外字段的 SES 签名 / Extended SES signature fields are unsupported')
+  if (fields.length > 5) throw new PdfUnsupported('暂不支持带未知额外字段的 SES 签名 / Extended SES signature fields are unsupported')
+  if (fields.length === 5) {
+    const tsField = fields[4]
+    if (!(tsField.idBlock.tagClass === 3 && tsField.idBlock.tagNumber === 0) && !(tsField instanceof a.BitString)) {
+      throw new Error('SES 可选时间戳字段结构无效 / Invalid SES optional timeStamp field')
+    }
+  }
   const tbs = sequence(fields[0]), cert = certFrom(octets(fields[1]))
   checkExternalCertificate(cert, external)
-  if (tbs.length !== 5 || !(tbs[0] instanceof a.Integer) || tbs[0].valueBlock.valueDec !== 4 || oid(fields[2]) !== O.smSign) throw new PdfUnsupported('当前仅支持版本 4 的 SM2/SM3 SES / Only version 4 SM2/SM3 SES is supported')
-  if (!(tbs[1] instanceof a.Sequence) || !(tbs[2] instanceof a.GeneralizedTime) || !(tbs[4] instanceof a.IA5String)) throw new Error('SES 签章信息结构无效 / Invalid SES to-sign fields')
-  const recordedHash = bits(tbs[3]), length = tbs[4].valueBlock.value
-  if (recordedHash.length !== 32 || !/^\d+$/.test(length) || Number(length) !== content.length) throw new Error('SES 原文长度或摘要字段无效 / Invalid SES content length/digest')
-  const warnings = ['SES 外层签名与原文摘要已检查；印章制章签名、授权及有效期未检查 / SES outer signature and digest checked; seal maker signature, authorization and validity not checked', 'SES 签署时间为签名者声明时间，不是可信时间戳 / SES signing time is signer-declared, not a trusted timestamp']
+  if ((tbs.length !== 5 && tbs.length !== 6) || !(tbs[0] instanceof a.Integer) || tbs[0].valueBlock.valueDec !== 4 || oid(fields[2]) !== O.smSign) throw new PdfUnsupported('当前仅支持版本 4 的 SM2/SM3 SES / Only version 4 SM2/SM3 SES is supported')
+  if (!(tbs[1] instanceof a.Sequence) || !(tbs[2] instanceof a.GeneralizedTime) || !(tbs[4] instanceof a.IA5String || tbs[4] instanceof a.Utf8String)) throw new Error('SES 签章信息结构无效 / Invalid SES to-sign fields')
+  if (tbs.length === 6 && !(tbs[5] instanceof a.Sequence)) throw new Error('SES 自定义扩展字段结构无效 / Invalid SES extDatas field')
+  const recordedHash = bits(tbs[3]), propInfo = String(tbs[4].valueBlock.value ?? '')
+  if (recordedHash.length !== 32 || (/^\d+$/.test(propInfo) && Number(propInfo) !== content.length)) {
+    throw new Error('SES 原文长度或摘要字段无效 / Invalid SES content length/digest')
+  }
+  const warnings = [
+    'SES 外层签名与原文摘要已检查；印章制章签名、授权及有效期未检查 / SES outer signature and digest checked; seal maker signature, authorization and validity not checked',
+    'SES 签署时间为签名者声明时间，不是可信时间戳 / SES signing time is signer-declared, not a trusted timestamp',
+  ]
+  if (fields.length === 5) {
+    warnings.push('SES 附带时间戳令牌未作独立 TSA 信任校验 / Attached SES timestamp token was not evaluated for TSA trust')
+  }
+  if (tbs.length === 6) {
+    warnings.push('SES 包含自定义扩展数据 (extDatas)，已纳入外层签名校验但未解析业务语义 / SES extDatas included in signature check without semantic evaluation')
+  }
   return { format: 'SES', valid: sm2Verify(rawEncoding(fields[0]), bits(fields[3]), selectedSm2Key(cert, options), options.userId, true), contentValid: equal(recordedHash, hashSm3(content)), certificates: [cert], warnings }
 }

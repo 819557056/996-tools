@@ -133,10 +133,11 @@ let gridObserver: ResizeObserver | undefined
 let dragBounds: DOMRect | undefined
 let tooltipTimer: ReturnType<typeof setTimeout> | undefined
 let readVersion = 0
+let parseVersion = 0
 let feedbackTimer: ReturnType<typeof setTimeout> | undefined
 
 const editorLineNumbers = computed(() => {
-  const count = Math.max(4, Math.min(400, text.value.split('\n').length))
+  const count = Math.max(4, Math.min(20000, text.value.split('\n').length))
   return Array.from({ length: count }, (_, idx) => idx + 1).join('\n')
 })
 
@@ -674,6 +675,7 @@ async function treeKey(event: KeyboardEvent, node: Asn1Node) {
 }
 
 async function parse(keepInputState = false) {
+  const currentParse = ++parseVersion
   closeNodeMenu()
   hideTooltip()
   drillStack.value = []
@@ -691,7 +693,7 @@ async function parse(keepInputState = false) {
     definition: definition.value,
     industry: industry.value,
   })
-  if (!data) return
+  if (!data || currentParse !== parseVersion) return
   resultName.value = name
   dirty.value =
     text.value !== input || fileBytes.value !== bytes || mode.value !== inputMode || format.value !== inputFormat
@@ -711,6 +713,7 @@ async function parse(keepInputState = false) {
 async function drillIntoNode(targetNode?: Asn1Node, preferredPart: 'node' | 'value' = 'value') {
   const node = targetNode || selected.value
   if (!node || !result.value) return
+  const currentParse = ++parseVersion
   closeNodeMenu(false)
   hideTooltip()
 
@@ -745,13 +748,18 @@ async function drillIntoNode(targetNode?: Asn1Node, preferredPart: 'node' | 'val
 
   for (const candidate of candidates) {
     if (!candidate.bytes.length) continue
-    const subResult = await decoder.decode({
-      bytes: candidate.bytes,
-      format: 'auto',
-      definition: 'auto',
-      industry: industry.value,
-    })
+    const subResult = await decoder.decode(
+      {
+        bytes: candidate.bytes,
+        format: 'auto',
+        definition: 'auto',
+        industry: industry.value,
+      },
+      { commitResult: false },
+    )
+    if (currentParse !== parseVersion) return
     if (subResult && (subResult.nodes.length > 1 || candidate === candidates[candidates.length - 1])) {
+      result.value = subResult
       drillStack.value = [...drillStack.value, prevSnapshot]
       error.value = ''
       notice.value = ''
@@ -766,8 +774,7 @@ async function drillIntoNode(targetNode?: Asn1Node, preferredPart: 'node' | 'val
     }
   }
 
-  // Restore previous result cleanly if inner bytes are not ASN.1
-  result.value = prevSnapshot.result
+  if (currentParse !== parseVersion) return
   error.value = ''
   notice.value = '该节点内部字节不是有效的独立 ASN.1 TLV 编码。'
 }
@@ -775,6 +782,8 @@ async function drillIntoNode(targetNode?: Asn1Node, preferredPart: 'node' | 'val
 function restoreDrill(index: number) {
   const snap = drillStack.value[index]
   if (!snap) return
+  parseVersion++
+  decoder.stop()
   drillStack.value = drillStack.value.slice(0, index)
   result.value = snap.result
   resultName.value = snap.name
@@ -868,6 +877,14 @@ async function readFile(file?: File, autoParse = true) {
   }
 }
 
+function onWorkbenchDragLeave(event: DragEvent) {
+  const container = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (!container || !related || !container.contains(related)) {
+    dragging.value = false
+  }
+}
+
 function onDrop(event: DragEvent) {
   dragging.value = false
   const file = event.dataTransfer?.files[0]
@@ -878,6 +895,7 @@ function clear() {
   closeNodeMenu()
   hideTooltip()
   readVersion++
+  parseVersion++
   decoder.clear()
   drillStack.value = []
   fullValueMap.value = {}
@@ -1030,6 +1048,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   readVersion++
+  parseVersion++
   clearTimeout(feedbackTimer)
   hideTooltip()
   resizeObserver?.disconnect()
@@ -1049,7 +1068,7 @@ onBeforeUnmount(() => {
       '--asn-hex-size': `${100 - splitPercent}%`,
     }"
     @dragover.prevent="dragging = true"
-    @dragleave.self="dragging = false"
+    @dragleave="onWorkbenchDragLeave"
     @drop.prevent="onDrop"
   >
     <!-- 顶部标题栏 -->
@@ -1242,7 +1261,7 @@ onBeforeUnmount(() => {
           >
             清空
           </button>
-          <button v-if="loading" type="button" class="asn-button" @click="decoder.stop">
+          <button v-if="loading" type="button" class="asn-button" @click="parseVersion++; decoder.stop()">
             <X /> 停止
           </button>
           <button

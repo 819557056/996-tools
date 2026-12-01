@@ -1,8 +1,20 @@
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
+import {
+  arrayBufferToBase64,
+  base64ToArrayBuffer,
+  detectFormat,
+  extractPemLabel,
+  hexToBase64,
+  isBinaryDerBytes,
+  isValidBase64Text,
+  pemToBase64,
+  performConversion,
+  type FormatType,
+} from '@/utils/certificateEncodingConverter'
 
-export type FormatType = 'PEM' | 'BASE64' | 'HEX' | 'DER' | null
+export type { FormatType }
 
 export function useCertificateEncodingConverter() {
   const { t } = useI18n()
@@ -14,24 +26,24 @@ export function useCertificateEncodingConverter() {
   const errorMessage = ref('')
   const inputFileName = ref('')
   const fileExtension = ref<'cer' | 'crt' | 'der'>('crt')
-  const isFromBinaryFile = ref(false)
+  const binaryLoadedValue = ref('')
+  const preservedPemLabel = ref<string | null>(null)
+  let fileLoadVersion = 0
+
+  const isFromBinaryFile = computed(() => Boolean(binaryLoadedValue.value) && input.value === binaryLoadedValue.value)
 
   const targetFormats: FormatType[] = ['PEM', 'BASE64', 'HEX', 'DER']
 
-  // Detect input format
   const detectedInputFormat = computed((): FormatType => {
     if (!input.value.trim()) {
       return null
     }
-    
     if (isFromBinaryFile.value) {
       return 'DER'
     }
-    
     return detectFormat(input.value)
   })
 
-  // Detect output format
   const outputFormat = computed((): FormatType => {
     if (!output.value.trim()) {
       return null
@@ -39,210 +51,127 @@ export function useCertificateEncodingConverter() {
     return detectFormat(output.value)
   })
 
-  // Check if conversion is possible
   const canConvert = computed(() => {
     if (!input.value.trim() || !targetFormat.value) {
       return false
     }
-    
-    // If input format not detected, cannot convert
     if (!detectedInputFormat.value) {
       return false
     }
-    
-    // If input and target format are same, no need to convert
     if (detectedInputFormat.value === targetFormat.value) {
       return false
     }
-    
     return true
   })
 
-  // Conversion info message
   const conversionInfo = computed(() => {
     if (!input.value.trim()) {
       return ''
     }
-    
     if (!detectedInputFormat.value) {
       return t('tools.certificate-encoding-converter.formatNotDetected')
     }
-    
     if (!targetFormat.value) {
       return ''
     }
-    
     if (detectedInputFormat.value === targetFormat.value) {
       return t('tools.certificate-encoding-converter.sameFormat')
     }
-    
     return `${detectedInputFormat.value} → ${targetFormat.value}`
   })
 
-  // Watch input to clear output
-  watch(input, (newValue, oldValue) => {
-    if (!newValue.trim()) {
+  watch(input, (newValue) => {
+    const trimmed = newValue.trim()
+    if (!trimmed) {
       output.value = ''
       errorMessage.value = ''
-      isFromBinaryFile.value = false
-    } else if (oldValue !== undefined) {
-      isFromBinaryFile.value = false
+      binaryLoadedValue.value = ''
+      preservedPemLabel.value = null
+      return
+    }
+    if (binaryLoadedValue.value && newValue !== binaryLoadedValue.value) {
+      binaryLoadedValue.value = ''
+    }
+    const pemLabel = extractPemLabel(trimmed)
+    if (pemLabel) {
+      preservedPemLabel.value = pemLabel
+    } else if (output.value && trimmed !== output.value.trim()) {
+      // User replaced input manually with non-PEM text unrelated to previous conversion
+      preservedPemLabel.value = null
     }
   })
 
-  // Helper functions
   function getFormatBadgeClass(format: FormatType): string {
     const classes: Record<string, string> = {
-      'PEM': 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200',
-      'BASE64': 'bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-200',
-      'HEX': 'bg-purple-100 dark:bg-purple-900 text-purple-700 dark:text-purple-200',
-      'DER': 'bg-orange-100 dark:bg-orange-900 text-orange-700 dark:text-orange-200',
+      PEM: 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-200',
+      BASE64: 'bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-200',
+      HEX: 'bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-200',
+      DER: 'bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-200',
     }
-    return format ? classes[format] || 'bg-gray-100 dark:bg-gray-900 text-gray-700 dark:text-gray-200' : ''
-  }
-
-  function detectFormat(content: string): FormatType {
-    if (!content.trim()) {
-      return null
-    }
-    
-    // PEM
-    if (content.includes('-----BEGIN') && content.includes('-----END')) {
-      return 'PEM'
-    }
-    
-    const trimmed = content.trim()
-    
-    // HEX
-    const hexRegex = /^[0-9A-Fa-f\s]+$/
-    if (hexRegex.test(trimmed)) {
-      const cleaned = trimmed.replace(/\s/g, '')
-      if (cleaned.length >= 20 && cleaned.length % 2 === 0) {
-        return 'HEX'
-      }
-    }
-    
-    // Base64
-    const base64Regex = /^[A-Za-z0-9+/=\s]+$/
-    
-    if (base64Regex.test(trimmed)) {
-      try {
-        const cleaned = trimmed.replace(/\s/g, '')
-        if (cleaned.length % 4 === 0) {
-          atob(cleaned.substring(0, Math.min(100, cleaned.length)))
-          return 'BASE64'
-        }
-      } catch (e) {
-        // Decode failed
-      }
-    }
-    
-    return null
-  }
-
-  function isValidBase64Text(text: string): boolean {
-    const trimmed = text.trim()
-    
-    if (!/^[A-Za-z0-9+/\s]+={0,2}$/.test(trimmed)) {
-      return false
-    }
-    
-    const cleaned = trimmed.replace(/\s/g, '')
-    
-    if (cleaned.length < 20) {
-      return false
-    }
-    
-    if (cleaned.length % 4 !== 0) {
-      return false
-    }
-    
-    try {
-      atob(cleaned.substring(0, Math.min(100, cleaned.length)))
-      return true
-    } catch (e) {
-      return false
-    }
-  }
-
-  function isBinaryContent(text: string): boolean {
-    const nonPrintableCount = Array.from(text).filter(char => {
-      const code = char.charCodeAt(0)
-      return code < 32 && code !== 9 && code !== 10 && code !== 13
-    }).length
-    
-    return nonPrintableCount > text.length * 0.1
+    return format ? classes[format] || 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200' : ''
   }
 
   async function handleFileLoad(file: File) {
+    const currentLoad = ++fileLoadVersion
     inputFileName.value = file.name
-    
-    try {
-      const text = await file.text()
-      
-      if (isBinaryContent(text)) {
-        const arrayBuffer = await file.arrayBuffer()
-        const base64 = arrayBufferToBase64(arrayBuffer)
-        input.value = base64
-        isFromBinaryFile.value = true
-        toast({
-          title: t('tools.certificate-encoding-converter.fileLoadedAsBinary', { name: file.name }),
-          variant: 'success',
-          duration: 2000,
-        })
-        return
-      }
-      
-      if (text.includes('-----BEGIN') && text.includes('-----END')) {
-        input.value = text
-        isFromBinaryFile.value = false
-        toast({
-          title: t('tools.certificate-encoding-converter.fileLoaded', { name: file.name }),
-          variant: 'success',
-          duration: 2000,
-        })
-        return
-      }
-      
-      if (isValidBase64Text(text)) {
-        input.value = text
-        isFromBinaryFile.value = false
-        toast({
-          title: t('tools.certificate-encoding-converter.fileLoaded', { name: file.name }),
-          variant: 'success',
-          duration: 2000,
-        })
-        return
-      }
-      
-      if (text.trim().length > 0) {
-        input.value = text
-        isFromBinaryFile.value = false
-        toast({
-          title: t('tools.certificate-encoding-converter.fileLoadedAsText', { name: file.name }),
-          variant: 'warning',
-          duration: 2000,
-        })
-        return
-      }
-      
+    errorMessage.value = ''
+
+    if (file.size === 0) {
       toast({
         title: t('tools.certificate-encoding-converter.errors.emptyFile'),
         variant: 'error',
         duration: 2000,
       })
-    } catch (error: any) {
-      try {
-        const arrayBuffer = await file.arrayBuffer()
+      return
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      errorMessage.value = '文件超过 10 MB 大小限制'
+      return
+    }
+
+    try {
+      const arrayBuffer = await file.arrayBuffer()
+      if (currentLoad !== fileLoadVersion) return
+      const bytes = new Uint8Array(arrayBuffer)
+
+      if (isBinaryDerBytes(bytes)) {
         const base64 = arrayBufferToBase64(arrayBuffer)
+        preservedPemLabel.value = null
+        binaryLoadedValue.value = base64
         input.value = base64
-        isFromBinaryFile.value = true
         toast({
           title: t('tools.certificate-encoding-converter.fileLoadedAsBinary', { name: file.name }),
           variant: 'success',
           duration: 2000,
         })
-      } catch (binaryError: any) {
+        return
+      }
+
+      const text = new TextDecoder('utf-8').decode(bytes)
+      if (!text.trim()) {
+        toast({
+          title: t('tools.certificate-encoding-converter.errors.emptyFile'),
+          variant: 'error',
+          duration: 2000,
+        })
+        return
+      }
+
+      binaryLoadedValue.value = ''
+      preservedPemLabel.value = extractPemLabel(text)
+      input.value = text
+
+      const detected = detectFormat(text)
+      toast({
+        title: detected
+          ? t('tools.certificate-encoding-converter.fileLoaded', { name: file.name })
+          : t('tools.certificate-encoding-converter.fileLoadedAsText', { name: file.name }),
+        variant: detected ? 'success' : 'warning',
+        duration: 2000,
+      })
+    } catch {
+      if (currentLoad === fileLoadVersion) {
         toast({
           title: t('tools.certificate-encoding-converter.errors.fileReadError'),
           variant: 'error',
@@ -252,79 +181,42 @@ export function useCertificateEncodingConverter() {
     }
   }
 
-  function arrayBufferToBase64(buffer: ArrayBuffer): string {
-    const bytes = new Uint8Array(buffer)
-    let binary = ''
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i])
-    }
-    return btoa(binary)
-  }
-
-  function base64ToArrayBuffer(base64: string): ArrayBuffer {
-    const binaryString = atob(base64)
-    const bytes = new Uint8Array(binaryString.length)
-    for (let i = 0; i < binaryString.length; i++) {
-      bytes[i] = binaryString.charCodeAt(i)
-    }
-    return bytes.buffer
-  }
-
-  function detectCertificateType(base64: string): string {
-    try {
-      const decoded = atob(base64.substring(0, 100))
-      if (decoded.includes('RSA')) {
-        return 'RSA PRIVATE KEY'
-      } else if (decoded.includes('EC')) {
-        return 'EC PRIVATE KEY'
-      } else if (decoded.includes('PRIVATE')) {
-        return 'PRIVATE KEY'
-      } else if (decoded.includes('PUBLIC')) {
-        return 'PUBLIC KEY'
-      }
-    } catch (e) {
-      // Decode failed
-    }
-    return 'CERTIFICATE'
-  }
-
   function convert() {
     errorMessage.value = ''
     output.value = ''
-    
+
     try {
       const inputValue = input.value.trim()
       if (!inputValue) {
         errorMessage.value = t('tools.certificate-encoding-converter.errors.emptyInput')
         return
       }
-
       if (!detectedInputFormat.value) {
         errorMessage.value = t('tools.certificate-encoding-converter.errors.formatNotDetected')
         return
       }
-
       if (!targetFormat.value) {
         errorMessage.value = t('tools.certificate-encoding-converter.errors.noTargetFormat')
         return
       }
-
       if (detectedInputFormat.value === targetFormat.value) {
         errorMessage.value = t('tools.certificate-encoding-converter.errors.sameFormat')
         return
       }
 
-      // If target is DER, download file
+      const sourceFormat = detectedInputFormat.value
+      if (sourceFormat === 'PEM') {
+        preservedPemLabel.value = extractPemLabel(inputValue)
+      }
+
       if (targetFormat.value === 'DER') {
         downloadDerFile(inputValue)
         return
       }
 
-      // Execute conversion
-      const sourceFormat = detectedInputFormat.value
-      const result = performConversion(inputValue, sourceFormat, targetFormat.value)
+      const result = performConversion(inputValue, sourceFormat, targetFormat.value, preservedPemLabel.value)
       output.value = result
-      
+
       toast({
         title: t('tools.certificate-encoding-converter.convertSuccess'),
         variant: 'success',
@@ -335,35 +227,14 @@ export function useCertificateEncodingConverter() {
     }
   }
 
-  function performConversion(inputValue: string, sourceFormat: FormatType, targetFormat: FormatType): string {
-    const conversionMap: Record<string, () => string> = {
-      'PEM-BASE64': () => pemToBase64(inputValue),
-      'PEM-HEX': () => pemToHex(inputValue),
-      'BASE64-PEM': () => base64ToPem(inputValue),
-      'BASE64-HEX': () => base64ToHex(inputValue),
-      'HEX-PEM': () => hexToPem(inputValue),
-      'HEX-BASE64': () => hexToBase64(inputValue),
-      'DER-PEM': () => base64ToPem(inputValue),
-      'DER-BASE64': () => inputValue.replace(/\s/g, ''),
-      'DER-HEX': () => base64ToHex(inputValue),
-    }
-    
-    const key = `${sourceFormat}-${targetFormat}`
-    const converter = conversionMap[key]
-    
-    if (!converter) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidConversion'))
-    }
-    
-    return converter()
-  }
-
   function clearAll() {
+    fileLoadVersion++
+    binaryLoadedValue.value = ''
+    preservedPemLabel.value = null
     input.value = ''
     output.value = ''
     errorMessage.value = ''
     inputFileName.value = ''
-    isFromBinaryFile.value = false
     toast({
       title: t('tools.certificate-encoding-converter.cleared'),
       variant: 'success',
@@ -371,126 +242,38 @@ export function useCertificateEncodingConverter() {
     })
   }
 
-  // Conversion utilities
-  function pemToBase64(pemText: string): string {
-    const base64 = pemText
-      .replace(/-----BEGIN [^-]+-----/g, '')
-      .replace(/-----END [^-]+-----/g, '')
-      .replace(/\s/g, '')
-    
-    if (!base64) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidPem'))
-    }
-    
-    return base64
-  }
-
-  function base64ToPem(base64Text: string): string {
-    const base64 = base64Text.replace(/\s/g, '')
-    
-    if (!base64) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidBase64'))
-    }
-    
-    const type = detectCertificateType(base64)
-    const formattedBase64 = base64.match(/.{1,64}/g)?.join('\n') || base64
-    
-    return `-----BEGIN ${type}-----\n${formattedBase64}\n-----END ${type}-----`
-  }
-
-  function base64ToHex(base64Text: string): string {
-    const base64 = base64Text.replace(/\s/g, '')
-    
-    if (!base64) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidBase64'))
-    }
-    
-    try {
-      const binaryString = atob(base64)
-      let hex = ''
-      for (let i = 0; i < binaryString.length; i++) {
-        const byte = binaryString.charCodeAt(i)
-        hex += byte.toString(16).padStart(2, '0').toUpperCase()
-      }
-      
-      return formatHex(hex)
-    } catch (e) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidBase64'))
-    }
-  }
-
-  function hexToBase64(hexText: string): string {
-    const hex = hexText.replace(/\s/g, '')
-    
-    if (!hex || hex.length % 2 !== 0) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidHex'))
-    }
-    
-    if (!/^[0-9A-Fa-f]+$/.test(hex)) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidHex'))
-    }
-    
-    try {
-      let binaryString = ''
-      for (let i = 0; i < hex.length; i += 2) {
-        const byte = parseInt(hex.substr(i, 2), 16)
-        binaryString += String.fromCharCode(byte)
-      }
-      
-      return btoa(binaryString)
-    } catch (e) {
-      throw new Error(t('tools.certificate-encoding-converter.errors.invalidHex'))
-    }
-  }
-
-  function pemToHex(pemText: string): string {
-    const base64 = pemToBase64(pemText)
-    return base64ToHex(base64)
-  }
-
-  function hexToPem(hexText: string): string {
-    const base64 = hexToBase64(hexText)
-    return base64ToPem(base64)
-  }
-
-  function formatHex(hex: string): string {
-    const lines = []
-    for (let i = 0; i < hex.length; i += 64) {
-      lines.push(hex.substr(i, 64))
-    }
-    return lines.join('\n')
-  }
-
   function downloadDerFile(inputValue: string) {
     try {
       let base64: string
-      
       const sourceFormat = detectedInputFormat.value
-      
+
       if (sourceFormat === 'PEM') {
         base64 = pemToBase64(inputValue)
       } else if (sourceFormat === 'BASE64' || sourceFormat === 'DER') {
-        base64 = inputValue.replace(/\s/g, '')
+        base64 = inputValue.replace(/\s+/g, '')
+        if (!isValidBase64Text(base64)) {
+          throw new Error(t('tools.certificate-encoding-converter.errors.invalidBase64'))
+        }
       } else if (sourceFormat === 'HEX') {
         base64 = hexToBase64(inputValue)
       } else {
         throw new Error(t('tools.certificate-encoding-converter.errors.invalidConversion'))
       }
-      
+
       const arrayBuffer = base64ToArrayBuffer(base64)
       const blob = new Blob([arrayBuffer], { type: 'application/x-x509-ca-cert' })
-      
+
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = inputFileName.value ? 
-        inputFileName.value.replace(/\.(pem|crt|cer|txt)$/i, '.der') : 
-        'certificate.der'
+      a.download = inputFileName.value
+        ? inputFileName.value.replace(/\.(pem|crt|cer|csr|crl|key|pub|txt)$/i, '.der')
+        : 'certificate.der'
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-      
+
       toast({
         title: t('tools.certificate-encoding-converter.downloadSuccess'),
         variant: 'success',
@@ -510,51 +293,66 @@ export function useCertificateEncodingConverter() {
       })
       return
     }
-    
+
     try {
       const format = outputFormat.value
       let blob: Blob
       let fileName: string
       let extension: string
-      
+
       if (format === 'HEX') {
         extension = 'txt'
         blob = new Blob([output.value], { type: 'text/plain' })
       } else if (format === 'PEM') {
         extension = fileExtension.value
         blob = new Blob([output.value], { type: 'application/x-pem-file' })
-      } else if (format === 'BASE64') {
-        extension = fileExtension.value
-        blob = new Blob([output.value], { type: 'text/plain' })
       } else {
         extension = fileExtension.value
         blob = new Blob([output.value], { type: 'text/plain' })
       }
-      
+
       if (inputFileName.value) {
-        fileName = inputFileName.value.replace(/\.(pem|crt|cer|der|txt|hex)$/i, `.${extension}`)
+        fileName = inputFileName.value.replace(/\.(pem|crt|cer|der|csr|crl|key|pub|txt|hex)$/i, `.${extension}`)
       } else {
-        fileName = format === 'HEX' ? `certificate.txt` : `certificate.${extension}`
+        fileName = format === 'HEX' ? 'certificate.txt' : `certificate.${extension}`
       }
-      
+
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
       a.download = fileName
-      
+
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
-      
+
       toast({
         title: t('tools.certificate-encoding-converter.downloadSuccess'),
         variant: 'success',
         duration: 2000,
       })
-    } catch (error: any) {
+    } catch {
       toast({
         title: t('tools.certificate-encoding-converter.errors.downloadFailed'),
+        variant: 'error',
+        duration: 2000,
+      })
+    }
+  }
+
+  async function copyOutput() {
+    if (!output.value.trim()) return
+    try {
+      await navigator.clipboard.writeText(output.value)
+      toast({
+        title: '已复制转换结果',
+        variant: 'success',
+        duration: 2000,
+      })
+    } catch {
+      toast({
+        title: '复制失败',
         variant: 'error',
         duration: 2000,
       })
@@ -578,8 +376,8 @@ export function useCertificateEncodingConverter() {
     convert,
     clearAll,
     downloadOutput,
+    copyOutput,
     handleFileLoad,
-    getFormatBadgeClass
+    getFormatBadgeClass,
   }
 }
-

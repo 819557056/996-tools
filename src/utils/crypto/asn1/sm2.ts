@@ -51,12 +51,20 @@ function bytesToPositiveDerInteger(bytes: Uint8Array): asn1js.Integer {
 
 function derIntegerToUnsignedBytes(v: asn1js.Integer): Uint8Array {
   const raw = new Uint8Array(v.valueBlock.valueHex);
-  // Remove sign padding 0x00 if present.
-  if (raw.length > 1 && raw[0] === 0x00) return raw.slice(1);
   if (raw.length === 0) {
     throw new Sm2Asn1Error("ERR_SM2_VALUE_RANGE", "INTEGER decode produced empty bytes");
   }
-  return raw;
+  if ((raw[0] & 0x80) !== 0) {
+    throw new Sm2Asn1Error("ERR_SM2_VALUE_RANGE", "INTEGER must be non-negative");
+  }
+  if (raw.length > 1 && raw[0] === 0x00 && (raw[1] & 0x80) === 0) {
+    throw new Sm2Asn1Error("ERR_ASN1_SCHEMA", "INTEGER has redundant leading zero");
+  }
+  const unsigned = raw.length > 1 && raw[0] === 0x00 ? raw.slice(1) : raw;
+  if (unsigned.every((b) => b === 0)) {
+    throw new Sm2Asn1Error("ERR_SM2_VALUE_RANGE", "INTEGER value cannot be zero");
+  }
+  return unsigned;
 }
 
 function stripLeadingZero(bytes: Uint8Array): Uint8Array {
@@ -111,8 +119,8 @@ export function encodeSm2CipherDer(input: Sm2CipherStruct): Uint8Array {
 
 export function decodeSm2CipherDer(der: Uint8Array): Sm2CipherStruct {
   const parsed = asn1js.fromBER(toArrayBuffer(der));
-  if (parsed.offset === -1 || !parsed.result) {
-    throw new Sm2Asn1Error("ERR_ASN1_PARSE", "Failed to parse SM2Cipher DER");
+  if (parsed.offset === -1 || !parsed.result || parsed.offset !== der.byteLength) {
+    throw new Sm2Asn1Error("ERR_ASN1_PARSE", "Failed to parse SM2Cipher DER or trailing bytes detected");
   }
 
   const seq = parsed.result;
@@ -156,8 +164,8 @@ export function encodeSm2SignatureDer(input: Sm2SignatureStruct): Uint8Array {
 
 export function decodeSm2SignatureDer(der: Uint8Array): Sm2SignatureStruct {
   const parsed = asn1js.fromBER(toArrayBuffer(der));
-  if (parsed.offset === -1 || !parsed.result) {
-    throw new Sm2Asn1Error("ERR_ASN1_PARSE", "Failed to parse SM2Signature DER");
+  if (parsed.offset === -1 || !parsed.result || parsed.offset !== der.byteLength) {
+    throw new Sm2Asn1Error("ERR_ASN1_PARSE", "Failed to parse SM2Signature DER or trailing bytes detected");
   }
 
   const seq = parsed.result;

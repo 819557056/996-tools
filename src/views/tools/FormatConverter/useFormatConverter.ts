@@ -1,10 +1,14 @@
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
+import { copyToClipboard } from '@/lib/utils'
 import { convertFormat, formatInput } from './converters'
 import type { FormatType, FormatOption, QuickConversion } from './types'
 
 export function useFormatConverter() {
+  const { t, locale } = useI18n()
   const { toast } = useToast()
+  const tr = (zh: string, en: string) => (locale.value.startsWith('zh') ? zh : en)
 
   const sourceFormat = ref<FormatType>('json')
   const targetFormat = ref<FormatType>('yaml')
@@ -14,18 +18,19 @@ export function useFormatConverter() {
   const autoConvertEnabled = ref(false)
   const isConverting = ref(false)
 
-  // 格式选项
+  let isSwapping = false
+  let autoConvertTimer: ReturnType<typeof setTimeout> | null = null
+
   const formatOptions: FormatOption[] = [
     { value: 'json', label: 'JSON', description: 'JavaScript Object Notation' },
-    { value: 'yaml', label: 'YAML', description: 'YAML Ain\'t Markup Language' },
-    { value: 'toml', label: 'TOML', description: 'Tom\'s Obvious, Minimal Language' },
+    { value: 'yaml', label: 'YAML', description: "YAML Ain't Markup Language" },
+    { value: 'toml', label: 'TOML', description: "Tom's Obvious, Minimal Language" },
     { value: 'xml', label: 'XML', description: 'Extensible Markup Language' },
     { value: 'csv', label: 'CSV', description: 'Comma-Separated Values' },
     { value: 'ini', label: 'INI', description: 'Initialization File' },
     { value: 'properties', label: 'Properties', description: 'Java Properties File' }
   ]
 
-  // 快捷转换选项
   const quickConversions: QuickConversion[] = [
     { from: 'json', to: 'yaml', label: 'JSON → YAML' },
     { from: 'json', to: 'toml', label: 'JSON → TOML' },
@@ -39,26 +44,47 @@ export function useFormatConverter() {
     { from: 'json', to: 'csv', label: 'JSON → CSV' }
   ]
 
-  // 格式说明
   const formatDescription = computed(() => {
-    const descriptions: Record<string, string> = {
-      json: 'JSON 是最常用的数据交换格式，支持对象、数组、字符串、数字、布尔值和 null',
-      yaml: 'YAML 是人类可读的数据序列化格式，常用于配置文件。注意：YAML 对缩进敏感',
-      toml: 'TOML 是一种极简的配置文件格式，易于阅读，广泛用于 Rust、Go 等项目',
-      xml: 'XML 是一种标记语言，支持复杂的层级结构和属性',
-      csv: 'CSV 是表格数据格式，每行代表一条记录，字段用逗号分隔',
-      ini: 'INI 是简单的配置文件格式，包含节（section）和键值对',
-      properties: 'Properties 是 Java 常用的配置文件格式，每行一个键值对'
+    const descriptions: Record<FormatType, string> = {
+      json: tr(
+        'JSON 是最常用的数据交换格式，支持对象、数组、字符串、数字、布尔值和 null（支持 JSON5 注释与尾随逗号解析）',
+        'JSON is a standard data interchange format supporting objects, arrays, strings, numbers, booleans, and null (JSON5 input supported).'
+      ),
+      yaml: tr(
+        'YAML 是人类可读的数据序列化格式，常用于配置文件。注意：YAML 对缩进敏感',
+        'YAML is a human-friendly configuration format. Note: YAML is indentation-sensitive.'
+      ),
+      toml: tr(
+        'TOML 是极简配置文件格式，广泛用于 Rust、Python 等项目（自动忽略 null 字段并包装根数组）',
+        'TOML is a minimal configuration format widely used in Rust and Python projects (nulls stripped, root arrays wrapped automatically).'
+      ),
+      xml: tr(
+        'XML 是树形标记语言，多键根对象与数组会自动包裹在 <root> 下保证合法单根结构',
+        'XML is a hierarchical markup format; multi-key objects and root arrays are wrapped in <root> automatically.'
+      ),
+      csv: tr(
+        'CSV 是表格数据格式，嵌套对象会自动展开为点号列，数组将序列化为 JSON 字符串',
+        'CSV is a tabular format; nested objects flatten into dotted columns and arrays serialize as JSON.'
+      ),
+      ini: tr(
+        'INI 是包含节（[section]）与键值对的轻量配置文件格式',
+        'INI is a lightweight configuration format with [sections] and key=value pairs.'
+      ),
+      properties: tr(
+        'Properties 是 Java 常用配置格式，支持点号层级自动展开与还原',
+        'Properties is a Java configuration format supporting automatic dot-hierarchy flattening and unflattening.'
+      )
     }
     return descriptions[sourceFormat.value] || ''
   })
 
-  // 转换函数
-  function convert() {
+  function convert(opts: { silent?: boolean } = {}) {
     error.value = ''
-    
+
     if (!sourceContent.value.trim()) {
-      error.value = '请输入源数据'
+      if (!opts.silent) {
+        error.value = tr('请输入源数据', 'Please enter source data')
+      }
       return
     }
 
@@ -73,86 +99,101 @@ export function useFormatConverter() {
 
       if (result.success) {
         targetContent.value = result.data
-        toast({
-          title: '转换成功',
-          description: `${sourceFormat.value.toUpperCase()} → ${targetFormat.value.toUpperCase()}`,
-          variant: 'success',
-          duration: 2000
-        })
+        if (!opts.silent) {
+          toast({
+            title: tr('转换成功', 'Converted successfully'),
+            description: `${sourceFormat.value.toUpperCase()} → ${targetFormat.value.toUpperCase()}`,
+            variant: 'success',
+            duration: 2000
+          })
+        }
       } else {
-        error.value = result.error || '转换失败'
+        error.value = result.error || tr('转换失败', 'Conversion failed')
         targetContent.value = ''
       }
     } catch (e) {
-      error.value = `转换失败: ${(e as Error).message}`
+      error.value = `${tr('转换失败', 'Conversion failed')}: ${(e as Error).message}`
       targetContent.value = ''
     } finally {
       isConverting.value = false
     }
   }
 
-  // 交换格式
   function swapFormats() {
-    const temp = sourceFormat.value
-    sourceFormat.value = targetFormat.value
-    targetFormat.value = temp
+    isSwapping = true
+    if (autoConvertTimer) {
+      clearTimeout(autoConvertTimer)
+      autoConvertTimer = null
+    }
 
-    // 交换内容
+    const tempFormat = sourceFormat.value
+    sourceFormat.value = targetFormat.value
+    targetFormat.value = tempFormat
+
     const tempContent = sourceContent.value
     sourceContent.value = targetContent.value
     targetContent.value = tempContent
+    error.value = ''
+
+    nextTick(() => {
+      isSwapping = false
+    })
 
     toast({
-      title: '格式已交换',
+      title: tr('格式与内容已交换', 'Formats & contents swapped'),
       variant: 'success',
       duration: 1500
     })
   }
 
-  // 自动转换
   function toggleAutoConvert() {
     autoConvertEnabled.value = !autoConvertEnabled.value
-    
+
     if (autoConvertEnabled.value && sourceContent.value.trim()) {
-      convert()
+      convert({ silent: true })
     }
 
     toast({
-      title: autoConvertEnabled.value ? '已启用自动转换' : '已禁用自动转换',
+      title: autoConvertEnabled.value
+        ? tr('已启用自动转换', 'Auto-convert enabled')
+        : tr('已禁用自动转换', 'Auto-convert disabled'),
       variant: autoConvertEnabled.value ? 'success' : 'default',
       duration: 1500
     })
   }
 
-  // 监听源内容变化，自动转换
-  let autoConvertTimer: NodeJS.Timeout | null = null
   function onSourceChange() {
-    if (!autoConvertEnabled.value) return
+    if (isSwapping || !autoConvertEnabled.value) return
 
-    // 防抖
     if (autoConvertTimer) {
       clearTimeout(autoConvertTimer)
     }
 
     autoConvertTimer = setTimeout(() => {
-      if (sourceContent.value.trim()) {
-        convert()
+      if (!isSwapping && sourceContent.value.trim()) {
+        convert({ silent: true })
       }
-    }, 800)
+    }, 600)
   }
 
-  // 监听格式变化，自动转换
   watch([sourceFormat, targetFormat], () => {
+    if (isSwapping) return
     if (autoConvertEnabled.value && sourceContent.value.trim()) {
-      convert()
+      convert({ silent: true })
     }
   })
 
-  // 复制结果
+  onBeforeUnmount(() => {
+    if (autoConvertTimer) {
+      clearTimeout(autoConvertTimer)
+      autoConvertTimer = null
+    }
+  })
+
   async function copyResult() {
     if (!targetContent.value) {
       toast({
-        title: '没有可复制的内容',
+        title: tr('没有可复制的内容', 'Nothing to copy'),
         variant: 'warning',
         duration: 2000
       })
@@ -160,26 +201,26 @@ export function useFormatConverter() {
     }
 
     try {
-      await navigator.clipboard.writeText(targetContent.value)
+      const res: unknown = await copyToClipboard(targetContent.value)
+      if (res === false) throw new Error('Copy failed')
       toast({
-        title: '复制成功',
+        title: t('common.copied'),
         variant: 'success',
         duration: 2000
       })
     } catch {
       toast({
-        title: '复制失败',
+        title: tr('复制失败', 'Failed to copy'),
         variant: 'destructive',
         duration: 2000
       })
     }
   }
 
-  // 下载结果
   function downloadResult() {
     if (!targetContent.value) {
       toast({
-        title: '没有可下载的内容',
+        title: tr('没有可下载的内容', 'Nothing to download'),
         variant: 'warning',
         duration: 2000
       })
@@ -189,54 +230,55 @@ export function useFormatConverter() {
     const blob = new Blob([targetContent.value], { type: 'text/plain;charset=utf-8' })
     const link = document.createElement('a')
     const url = URL.createObjectURL(blob)
-    
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5)
     link.href = url
     link.download = `converted_${timestamp}.${targetFormat.value}`
     link.click()
-    
+
     URL.revokeObjectURL(url)
 
     toast({
-      title: '下载成功',
+      title: tr('下载成功', 'Download started'),
       variant: 'success',
       duration: 2000
     })
   }
 
-  // 格式化源数据
   function formatSource() {
     if (!sourceContent.value.trim()) return
 
+    error.value = ''
     const result = formatInput(sourceContent.value, sourceFormat.value)
     if (result.success) {
       sourceContent.value = result.data
       toast({
-        title: '格式化成功',
+        title: tr('格式化成功', 'Formatted successfully'),
         variant: 'success',
         duration: 1500
       })
     } else {
-      error.value = result.error || '格式化失败'
+      error.value = result.error || tr('格式化失败', 'Format failed')
     }
   }
 
-  // 格式化目标数据
   function formatTarget() {
     if (!targetContent.value.trim()) return
 
+    error.value = ''
     const result = formatInput(targetContent.value, targetFormat.value)
     if (result.success) {
       targetContent.value = result.data
       toast({
-        title: '格式化成功',
+        title: tr('格式化成功', 'Formatted successfully'),
         variant: 'success',
         duration: 1500
       })
+    } else {
+      error.value = result.error || tr('格式化失败', 'Format failed')
     }
   }
 
-  // 加载示例
   function loadExample() {
     const examples: Record<FormatType, string> = {
       json: `{
@@ -305,51 +347,52 @@ address.city=北京
 address.country=中国`
     }
 
+    error.value = ''
     sourceContent.value = examples[sourceFormat.value] || examples.json
-    
+
     if (autoConvertEnabled.value) {
-      setTimeout(convert, 100)
+      convert({ silent: true })
     }
   }
 
-  // 清空
   function clear() {
+    if (autoConvertTimer) {
+      clearTimeout(autoConvertTimer)
+      autoConvertTimer = null
+    }
     sourceContent.value = ''
     targetContent.value = ''
     error.value = ''
-    
+
     toast({
-      title: '已清空',
+      title: tr('已清空', 'Cleared'),
       variant: 'default',
       duration: 1500
     })
   }
 
-  // 选择快捷转换
   function selectConversion(from: FormatType, to: FormatType) {
     sourceFormat.value = from
     targetFormat.value = to
-    
-    if (sourceContent.value.trim() && autoConvertEnabled.value) {
-      convert()
+
+    if (sourceContent.value.trim()) {
+      convert({ silent: true })
     }
   }
 
-  // 判断是否可以格式化
   function canFormat(format: FormatType): boolean {
-    return ['json', 'yaml', 'toml', 'xml'].includes(format)
+    return ['json', 'yaml', 'toml', 'xml', 'ini', 'properties'].includes(format)
   }
 
-  // 获取编辑器语言
   function getEditorLanguage(format: FormatType): string {
     const languageMap: Record<FormatType, string> = {
       json: 'json',
       yaml: 'yaml',
-      toml: 'ini', // Monaco 没有 toml，使用 ini
+      toml: 'ini',
       xml: 'xml',
       csv: 'plaintext',
       ini: 'ini',
-      properties: 'properties'
+      properties: 'ini'
     }
     return languageMap[format] || 'plaintext'
   }

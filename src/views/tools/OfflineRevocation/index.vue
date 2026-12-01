@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { fromBER, Integer, Sequence } from 'asn1js'
-import { Download, ShieldCheck, Upload } from 'lucide-vue-next'
+import { Download, Search, ShieldCheck, Upload, X } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PkiMaterialInput from '@/components/crypto/PkiMaterialInput.vue'
 import EncodedOutput from '@/components/crypto/EncodedOutput.vue'
@@ -11,65 +10,163 @@ import { decodeMaterial } from '@/utils/crypto/material-format'
 import { downloadBlob } from '@/utils/download'
 import type { RevocationArtifact, RevocationInput, RevocationResult } from '@/utils/pki/revocation'
 
+const MAX_CRL_FILE_BYTES = 100 * 1024 * 1024
+
 const props = defineProps<{ signatureOnly?: boolean }>()
 const { locale, t } = useI18n()
 const tr = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
-const initial = (mode: RevocationInput['mode'] = props.signatureOnly ? 'crl-verify' : 'request-create'): RevocationInput => ({ mode, target: '', issuer: '', responder: '', privateKey: '', password: '', request: '', response: '', crl: '', hashAlgorithm: 'SHA-256', nonce: true, status: 'good', thisUpdate: new Date(Date.now() - 60000).toISOString(), nextUpdate: new Date(Date.now() + 86400000).toISOString(), revocationTime: new Date(Date.now() - 3600000).toISOString(), reason: 0, userId: '1234567812345678', certificateUserId: '1234567812345678' })
-const form = reactive(initial()), busy = ref(false), error = ref(''), result = ref<RevocationResult>(), epoch = ref(0)
+const initial = (mode: RevocationInput['mode'] = props.signatureOnly ? 'crl-verify' : 'request-create'): RevocationInput => ({
+  mode, target: '', issuer: '', responder: '', privateKey: '', password: '', request: '', response: '', crl: '',
+  hashAlgorithm: 'SHA-256', nonce: true, status: 'good',
+  thisUpdate: new Date(Date.now() - 60000).toISOString(),
+  nextUpdate: new Date(Date.now() + 86400000).toISOString(),
+  revocationTime: new Date(Date.now() - 3600000).toISOString(),
+  reason: 0, userId: '1234567812345678', certificateUserId: '1234567812345678',
+})
+const form = reactive(initial())
+const crlBinaryBytes = shallowRef<Uint8Array | undefined>()
+const busy = ref(false), error = ref('')
+const result = shallowRef<RevocationResult>()
+const epoch = ref(0)
 let worker: Worker | undefined, version = 0, dropVersion = 0
+
 const crlInput = ref<InstanceType<typeof PkiMaterialInput>>()
 const issuerInput = ref<InstanceType<typeof PkiMaterialInput>>()
 const targetInput = ref<InstanceType<typeof PkiMaterialInput>>()
 const panelDragging = ref(false)
-const modes = [['request-create', '制作 OCSP 请求', 'Create OCSP request'], ['request-inspect', '解析 OCSP 请求', 'Inspect OCSP request'], ['response-create', '构造离线测试响应', 'Create offline test response'], ['response-verify', '解析并校验 OCSP 响应', 'Inspect and verify OCSP response'], ['crl-inspect', '解析并校验 CRL', 'Inspect and verify CRL']]
+const modes = [
+  ['request-create', '制作 OCSP 请求', 'Create OCSP request'],
+  ['request-inspect', '解析 OCSP 请求', 'Inspect OCSP request'],
+  ['response-create', '构造离线测试响应', 'Create offline test response'],
+  ['response-verify', '解析并校验 OCSP 响应', 'Inspect and verify OCSP response'],
+  ['crl-inspect', '解析并校验 CRL', 'Inspect and verify CRL'],
+]
 const needRequest = computed(() => ['request-inspect', 'response-create', 'response-verify'].includes(form.mode))
 const needTarget = computed(() => ['request-create', 'response-verify', 'crl-inspect'].includes(form.mode))
 const needResponder = computed(() => ['response-create', 'response-verify'].includes(form.mode))
 const crlMode = computed(() => form.mode === 'crl-inspect' || form.mode === 'crl-verify')
+const hasCrlInput = computed(() => Boolean(crlBinaryBytes.value?.length || form.crl.trim()))
+
 const crlPage = ref(0), pageSize = 25
-const entryCount = computed(() => result.value?.crlEntries?.length ?? 0)
-const pageEntries = computed(() => result.value?.crlEntries?.slice(crlPage.value * pageSize, (crlPage.value + 1) * pageSize) ?? [])
-watch(result, () => { crlPage.value = 0 })
+const crlSearch = ref('')
+const totalRevokedCount = computed(() => Number(result.value?.details?.revokedCount ?? result.value?.crlEntries?.length ?? 0))
+const loadedEntries = computed(() => result.value?.crlEntries ?? [])
+const filteredEntries = computed(() => {
+  const list = loadedEntries.value
+  const q = crlSearch.value.trim().toLowerCase().replace(/[\s:]/g, '')
+  if (!q) return list
+  return list.filter(entry => entry.serial.toLowerCase().includes(q))
+})
+const entryCount = computed(() => filteredEntries.value.length)
+const pageEntries = computed(() => filteredEntries.value.slice(crlPage.value * pageSize, (crlPage.value + 1) * pageSize))
+watch([result, crlSearch], () => { crlPage.value = 0 })
+
 const readingCrl = ref(false), readingIssuer = ref(false), readingTarget = ref(false)
 const readingFiles = computed(() => readingCrl.value || readingIssuer.value || readingTarget.value)
 const actionLabel = computed(() => crlMode.value ? (form.issuer.trim() ? tr('解析并验签', 'Inspect and verify') : tr('解析 CRL', 'Inspect CRL')) : tr('运行', 'Run'))
+
 function cancel() { version++; worker?.terminate(); worker = undefined; busy.value = false }
-function reset(mode?: RevocationInput['mode']) { dropVersion++; panelDragging.value = false; cancel(); epoch.value++; Object.assign(form, initial(mode)); error.value = ''; result.value = undefined }
+function reset(mode?: RevocationInput['mode']) {
+  dropVersion++; panelDragging.value = false; cancel(); epoch.value++
+  Object.assign(form, initial(mode))
+  crlBinaryBytes.value = undefined
+  crlSearch.value = ''
+  error.value = ''; result.value = undefined
+}
 function clear() { reset(crlMode.value ? form.mode : undefined) }
 watch(() => props.signatureOnly, () => reset())
-watch(() => form.mode, () => { dropVersion++; panelDragging.value = false; cancel(); epoch.value++; error.value = ''; result.value = undefined })
+watch(() => form.mode, () => {
+  dropVersion++; panelDragging.value = false; cancel(); epoch.value++
+  crlBinaryBytes.value = undefined; crlSearch.value = ''; error.value = ''; result.value = undefined
+})
 watch(form, () => { result.value = undefined }, { deep: true })
+watch(crlBinaryBytes, () => { result.value = undefined })
 watch(readingFiles, reading => { if (reading) { error.value = ''; result.value = undefined } }, { flush: 'sync' })
-onBeforeUnmount(() => { dropVersion++; panelDragging.value = false; cancel(); Object.assign(form, initial()) })
+onBeforeUnmount(() => { dropVersion++; panelDragging.value = false; cancel(); crlBinaryBytes.value = undefined; Object.assign(form, initial()) })
+
 function onCrlMaterialImported() {
-  if (crlMode.value && form.crl.trim() && !readingFiles.value && !busy.value) execute()
+  if (crlMode.value && hasCrlInput.value && !readingFiles.value && !busy.value) execute()
 }
 function hasDraggedFiles(event: DragEvent) {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files') || !!event.dataTransfer?.files?.length
 }
+
+/** Step through ASN.1 tag+length header in a small prefix slice without requiring the full multi-MB content! */
+function peekTlvHeader(bytes: Uint8Array, pos: number): { tag: number; valueStart: number; end: number } | null {
+  if (pos + 2 > bytes.length) return null
+  const tag = bytes[pos++]
+  if ((tag & 0x1f) === 0x1f) return null
+  const lenByte = bytes[pos++]
+  let len = lenByte
+  if (lenByte >= 0x80) {
+    const width = lenByte & 0x7f
+    if (width === 0 || width > 4 || pos + width > bytes.length) return null
+    len = 0
+    for (let i = 0; i < width; i++) len = len * 256 + bytes[pos++]
+  }
+  return { tag, valueStart: pos, end: pos + len }
+}
+
+/** O(1) 4 KB header peek to classify CRL vs Certificate without reading or parsing multi-MB files! */
 async function classifyMaterialFile(file: File): Promise<'crl' | 'cert'> {
   const ext = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? ''
   if (ext === '.crl') return 'crl'
-  if (file.size === 0 || file.size > 20 * 1024 * 1024) return ext === '.cer' || ext === '.crt' ? 'cert' : 'crl'
+  if (file.size === 0 || file.size > MAX_CRL_FILE_BYTES) return ext === '.cer' || ext === '.crt' ? 'cert' : 'crl'
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    let text = ''
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim() } catch { /* Binary DER. */ }
-    if (/^-----BEGIN [A-Z0-9 -]*CRL-----/.test(text)) return 'crl'
-    if (/^-----BEGIN (?:TRUSTED )?CERTIFICATE-----/.test(text)) return 'cert'
-    const derBytes = text && (text.startsWith('-----BEGIN ') || /^[A-Za-z0-9+/=\s]+$/.test(text))
-      ? decodeMaterial(text, text.startsWith('-----BEGIN ') ? 'pem' : 'auto')
-      : bytes
-    const parsed = fromBER(Uint8Array.from(derBytes).buffer)
-    if (parsed.offset === derBytes.length && parsed.result instanceof Sequence && parsed.result.valueBlock.value.length === 3 && parsed.result.valueBlock.value[0] instanceof Sequence) {
-      const tbs = parsed.result.valueBlock.value[0].valueBlock.value
-      if (tbs[0]?.idBlock.tagClass === 3 && tbs[0]?.idBlock.tagNumber === 0) return 'cert'
-      if (tbs[0] instanceof Integer && tbs[1] instanceof Sequence && tbs[2] instanceof Sequence && tbs[3] instanceof Sequence) return 'cert'
-      return 'crl'
+    const headBytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer())
+    const headText = new TextDecoder('utf-8', { fatal: false }).decode(headBytes).trimStart()
+    if (/^-----BEGIN [A-Z0-9 -]*CRL-----/.test(headText)) return 'crl'
+    if (/^-----BEGIN (?:TRUSTED )?CERTIFICATE-----/.test(headText)) return 'cert'
+
+    let derPrefix: Uint8Array | null = null
+    if (headBytes[0] === 0x30) {
+      derPrefix = headBytes
+    } else {
+      let body = headText
+      if (body.startsWith('-----BEGIN ')) {
+        const nl = body.indexOf('\n')
+        body = nl >= 0 ? body.slice(nl + 1) : ''
+      }
+      const endIdx = body.indexOf('-----END ')
+      if (endIdx >= 0) body = body.slice(0, endIdx)
+      const compact = body.replace(/\s+/g, '')
+      if (/^[0-9a-fA-F]{32,}$/.test(compact) && compact.slice(0, 2) === '30') {
+        const hexSlice = compact.slice(0, Math.min(512, compact.length & ~1))
+        derPrefix = decodeMaterial(hexSlice, 'hex')
+      } else {
+        const b64Clean = compact.replace(/[^A-Za-z0-9+/]/g, '')
+        const quadLen = Math.min(512, b64Clean.length - (b64Clean.length % 4))
+        if (quadLen >= 16) {
+          const bin = atob(b64Clean.slice(0, quadLen))
+          derPrefix = Uint8Array.from(bin, ch => ch.charCodeAt(0))
+        }
+      }
+    }
+
+    if (derPrefix && derPrefix[0] === 0x30) {
+      const outer = peekTlvHeader(derPrefix, 0)
+      const tbs = outer ? peekTlvHeader(derPrefix, outer.valueStart) : null
+      if (tbs && tbs.tag === 0x30) {
+        const child0 = peekTlvHeader(derPrefix, tbs.valueStart)
+        if (child0) {
+          // X.509 v2/v3 Certificate starts TBSCertificate with [0] EXPLICIT version (0xA0)
+          if (child0.tag === 0xa0) return 'cert'
+          const child1 = peekTlvHeader(derPrefix, child0.end)
+          const child2 = child1 ? peekTlvHeader(derPrefix, child1.end) : null
+          const child3 = child2 ? peekTlvHeader(derPrefix, child2.end) : null
+          // CRL v2: version (0x02), signature (0x30), issuer (0x30), thisUpdate (0x17 / 0x18)
+          if (child0.tag === 0x02 && (child3?.tag === 0x17 || child3?.tag === 0x18)) return 'crl'
+          // CRL v1: signature (0x30), issuer (0x30), thisUpdate (0x17 / 0x18)
+          if (child0.tag === 0x30 && (child2?.tag === 0x17 || child2?.tag === 0x18)) return 'crl'
+          // Certificate v1: serial (0x02), signature (0x30), issuer (0x30), validity (0x30)
+          if (child0.tag === 0x02 && child1?.tag === 0x30 && child2?.tag === 0x30 && child3?.tag === 0x30) return 'cert'
+        }
+      }
     }
   } catch { /* Fall back to file extension. */ }
   return ext === '.cer' || ext === '.crt' ? 'cert' : 'crl'
 }
+
 async function importDroppedMaterials(files: File[]) {
   if (!files.length || busy.value || !crlMode.value) return
   error.value = ''
@@ -134,16 +231,33 @@ function onPanelDrop(event: DragEvent) {
   if (!busy.value) void importDroppedMaterials(Array.from(event.dataTransfer?.files ?? []))
 }
 function execute() {
-  if (busy.value || readingFiles.value || (crlMode.value && !form.crl.trim())) return
-  error.value = ''; result.value = undefined
-  if ((!crlMode.value || form.issuer.trim()) && (!window.isSecureContext || !crypto.subtle)) { error.value = tr('请通过 HTTPS 或 localhost 打开此工具', 'Open this tool over HTTPS or localhost'); return }
+  if (busy.value || readingFiles.value || (crlMode.value && !hasCrlInput.value)) return
+  error.value = ''; result.value = undefined; crlSearch.value = ''
+  if ((!crlMode.value || form.issuer.trim()) && (!window.isSecureContext || !crypto.subtle)) {
+    error.value = tr('请通过 HTTPS 或 localhost 打开此工具', 'Open this tool over HTTPS or localhost')
+    return
+  }
   busy.value = true
   const current = ++version
   try {
     worker = new Worker(new URL('../../../workers/revocation.worker.ts', import.meta.url), { type: 'module' })
-    worker.onmessage = event => { if (current !== version) return; if (event.data.error) error.value = event.data.error; else result.value = event.data.result; cancel() }
-    worker.onerror = () => { if (current === version) { error.value = tr('本地处理失败，请检查输入材料与浏览器支持', 'Local processing failed; check materials and browser support'); cancel() } }
-    worker.postMessage({ ...form })
+    worker.onmessage = event => {
+      if (current !== version) return
+      if (event.data.error) error.value = event.data.error
+      else result.value = event.data.result
+      cancel()
+    }
+    worker.onerror = () => {
+      if (current === version) {
+        error.value = tr('本地处理失败，请检查输入材料与浏览器支持', 'Local processing failed; check materials and browser support')
+        cancel()
+      }
+    }
+    const payload: RevocationInput = {
+      ...form,
+      ...(crlMode.value && crlBinaryBytes.value ? { crlBytes: crlBinaryBytes.value } : {}),
+    }
+    worker.postMessage(payload)
   } catch (reason) { error.value = (reason as Error).message; cancel() }
 }
 function download(artifact: RevocationArtifact) { downloadBlob(new Blob([decodeMaterial(artifact.hex, 'hex').slice().buffer]), artifact.filename) }
@@ -176,7 +290,18 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
         <fieldset :key="epoch" :disabled="busy" class="space-y-5 min-w-0">
           <label v-if="!signatureOnly" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span><select v-model="form.mode" :aria-label="tr('操作', 'Operation')" class="tool-input"><option v-for="mode in modes" :key="mode[0]" :value="mode[0]">{{ tr(mode[1], mode[2]) }}</option></select></label>
           <template v-if="crlMode">
-            <PkiMaterialInput ref="crlInput" v-model="form.crl" v-model:reading="readingCrl" label="CRL" header="X509 CRL" file-accept=".crl,.der,.pem,.txt" :multi-drop="importDroppedMaterials" @imported="onCrlMaterialImported" />
+            <PkiMaterialInput
+              ref="crlInput"
+              v-model="form.crl"
+              v-model:reading="readingCrl"
+              v-model:binary-bytes="crlBinaryBytes"
+              label="CRL"
+              header="X509 CRL"
+              file-accept=".crl,.der,.pem,.txt"
+              :max-bytes="MAX_CRL_FILE_BYTES"
+              :multi-drop="importDroppedMaterials"
+              @imported="onCrlMaterialImported"
+            />
             <PkiMaterialInput ref="issuerInput" v-model="form.issuer" v-model:reading="readingIssuer" :label="tr('签发者 CA 证书', 'Issuer CA certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional :multi-drop="importDroppedMaterials" @imported="onCrlMaterialImported" />
             <details v-if="!signatureOnly" class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('查询目标证书的吊销记录（可选）', 'Look up a certificate in this CRL (optional)') }}</summary>
               <PkiMaterialInput ref="targetInput" v-model="form.target" v-model:reading="readingTarget" class="mt-3" :label="tr('目标证书', 'Target certificate')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der" optional @imported="onCrlMaterialImported" />
@@ -211,7 +336,11 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
             <label v-if="!signatureOnly" class="block mt-3 space-y-2"><span>{{ tr('证书签名 userId', 'Certificate signature userId') }}</span><input v-model="form.certificateUserId" class="tool-input" /></label>
           </details>
         </fieldset>
-        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingFiles || (crlMode && !form.crl.trim())">{{ busy ? tr('本地处理中…', 'Processing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="clear">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
+        <div class="flex flex-wrap gap-2">
+          <BaseButton :disabled="busy || readingFiles || (crlMode && !hasCrlInput)">{{ busy ? tr('本地处理中…', 'Processing locally…') : actionLabel }}</BaseButton>
+          <BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton>
+          <BaseButton v-else type="button" variant="ghost" @click="clear">{{ tr('清空材料', 'Clear materials') }}</BaseButton>
+        </div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
       <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0 transition-colors"
@@ -228,27 +357,53 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
             {{ panelDragging ? tr('松开鼠标即可导入并解析文件', 'Drop files here to import and inspect') : tr('拖入 CRL 可解析文件。验签只需再提供签发此 CRL 的一张 CA 证书。', 'Drop a CRL to inspect it. To verify its signature, also provide the single CA certificate that signed it.') }}
           </p>
           <p class="pointer-events-none text-xs text-muted-foreground break-words">
-            {{ tr('支持点击选择，或直接拖入 CRL（.crl / .der / .pem）与签发者 CA 证书（.cer / .crt / .pem）', 'Click to browse, or drop CRL (.crl / .der / .pem) and issuer CA certificate (.cer / .crt / .pem) files here') }}
+            {{ tr('支持点击选择，或直接拖入超大 CRL（最高 100 MB，.crl / .der / .pem）与签发者 CA 证书（.cer / .crt / .pem）', 'Click to browse, or drop large CRLs (up to 100 MB, .crl / .der / .pem) and issuer CA certificate (.cer / .crt / .pem) files here') }}
           </p>
         </div>
         <p v-else-if="!result" class="text-sm text-muted-foreground">{{ tr('填写材料后运行。生成结果支持 Hex / Base64、头尾、换行与 DER 下载。', 'Enter materials and run. Generated results support Hex / Base64, headers, wrapping and DER downloads.') }}</p>
         <template v-else>
-          <CrlInspectionTable v-if="result.crlInspection" :report="result.crlInspection" :certificate-error="result.details.certificateError as string | undefined" />
+          <CrlInspectionTable v-if="result.crlInspection" :report="result.crlInspection" :certificate-error="String(result.details.certificateError || '') || undefined" />
           <p v-if="result.valid !== undefined" role="status" class="font-medium" :class="result.valid ? 'text-green-700 dark:text-green-400' : 'text-destructive'">
             <template v-if="signatureOnly">{{ result.valid ? tr('CRL 签名及签发者 DN 验证通过', 'CRL signature and issuer DN verified') : tr('CRL 验证未通过', 'CRL verification failed') }}</template>
             <template v-else>{{ result.valid ? tr('导入材料的离线检查通过', 'Offline material checks passed') : tr('离线检查未通过', 'Offline checks failed') }}</template>
           </p>
           <dl class="space-y-3 text-sm"><div v-for="field in fields" :key="field.key" class="grid sm:grid-cols-[9rem_minmax(0,1fr)] gap-1"><dt class="text-muted-foreground">{{ field.label }}</dt><dd class="break-all whitespace-pre-wrap">{{ field.value }}</dd></div></dl>
-          <details v-if="entryCount" class="border-t pt-3 text-sm">
-            <summary class="cursor-pointer font-medium">{{ tr('吊销记录', 'Revoked certificates') }} ({{ entryCount }})</summary>
-            <table class="mt-3 w-full table-fixed text-left">
-              <thead><tr><th scope="col">{{ tr('证书序列号（Hex）', 'Certificate serial (hex)') }}</th><th scope="col">{{ tr('吊销时间', 'Revocation date') }}</th></tr></thead>
-              <tbody><tr v-for="(entry, index) in pageEntries" :key="index" class="border-t"><td class="break-all py-2 pr-2 font-mono text-xs">{{ entry.serial }}</td><td class="break-words">{{ entry.revokedAt }}</td></tr></tbody>
-            </table>
-            <div v-if="entryCount > pageSize" class="mt-2 flex items-center gap-3">
-              <BaseButton type="button" size="sm" variant="outline" :disabled="crlPage === 0" @click="crlPage--">{{ tr('上一页', 'Previous') }}</BaseButton>
-              <span>{{ crlPage + 1 }} / {{ Math.ceil(entryCount / pageSize) }}</span>
-              <BaseButton type="button" size="sm" variant="outline" :disabled="(crlPage + 1) * pageSize >= entryCount" @click="crlPage++">{{ tr('下一页', 'Next') }}</BaseButton>
+          <details v-if="loadedEntries.length" class="border-t pt-3 text-sm">
+            <summary class="cursor-pointer font-medium">
+              {{ tr('吊销记录', 'Revoked certificates') }} ({{ totalRevokedCount.toLocaleString() }})
+            </summary>
+            <div class="mt-3 space-y-3">
+              <p v-if="totalRevokedCount > loadedEntries.length" class="text-xs text-muted-foreground">
+                {{ tr(`CRL 共包含 ${totalRevokedCount.toLocaleString()} 条吊销记录，当前预览前 ${loadedEntries.length.toLocaleString()} 条；如需精确检索特定证书，可在左侧导入「目标证书」。`, `Showing first ${loadedEntries.length.toLocaleString()} of ${totalRevokedCount.toLocaleString()} revoked entries; supply a Target Certificate on the left to query any serial across the entire CRL.`) }}
+              </p>
+              <div class="relative max-w-sm">
+                <Search class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                <input
+                  v-model="crlSearch"
+                  type="text"
+                  :placeholder="tr('按序列号（Hex）筛选已加载记录…', 'Filter loaded serials (hex)…')"
+                  class="tool-input pl-8 pr-8 text-xs font-mono"
+                />
+                <button
+                  v-if="crlSearch"
+                  type="button"
+                  :aria-label="tr('清除筛选', 'Clear filter')"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  @click="crlSearch = ''"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <table v-if="pageEntries.length" class="w-full table-fixed text-left">
+                <thead><tr><th scope="col">{{ tr('证书序列号（Hex）', 'Certificate serial (hex)') }}</th><th scope="col">{{ tr('吊销时间', 'Revocation date') }}</th></tr></thead>
+                <tbody><tr v-for="(entry, index) in pageEntries" :key="index" class="border-t"><td class="break-all py-2 pr-2 font-mono text-xs">{{ entry.serial }}</td><td class="break-words">{{ entry.revokedAt }}</td></tr></tbody>
+              </table>
+              <p v-else class="text-xs text-muted-foreground py-2">{{ tr('没有匹配的证书序列号', 'No matching certificate serials') }}</p>
+              <div v-if="entryCount > pageSize" class="flex items-center gap-3">
+                <BaseButton type="button" size="sm" variant="outline" :disabled="crlPage === 0" @click="crlPage--">{{ tr('上一页', 'Previous') }}</BaseButton>
+                <span>{{ crlPage + 1 }} / {{ Math.ceil(entryCount / pageSize) }}</span>
+                <BaseButton type="button" size="sm" variant="outline" :disabled="(crlPage + 1) * pageSize >= entryCount" @click="crlPage++">{{ tr('下一页', 'Next') }}</BaseButton>
+              </div>
             </div>
           </details>
           <div v-for="(entry, index) in records" :key="index" class="rounded-md border p-3 space-y-2 text-sm"><h3 class="font-medium">CertID {{ index + 1 }}</h3><div v-for="(value, key) in entry" :key="key" class="break-all"><template v-if="value !== undefined"><span class="text-muted-foreground">{{ labels[key] ? tr(...labels[key]) : key }}: </span>{{ display(value) }}</template></div></div>

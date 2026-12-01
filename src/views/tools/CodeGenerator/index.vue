@@ -1,11 +1,13 @@
 <template>
-  <div class="h-[calc(100vh-10rem)] flex flex-col gap-4">
+  <div class="min-h-[600px] lg:h-[calc(100vh-8rem)] flex flex-col gap-4">
     <!-- Toolbar -->
     <BaseCard class="p-4">
       <div class="flex flex-wrap gap-3 items-center">
         <div class="flex items-center gap-2">
-          <BaseLabel>目标语言:</BaseLabel>
-          <BaseSelect v-model="selectedLanguage" @change="generate" class="w-40">
+          <BaseLabel class="whitespace-nowrap">
+            {{ t('tools.codeGenerator.targetLanguage') }}:
+          </BaseLabel>
+          <BaseSelect v-model="selectedLanguage" class="w-40">
             <option value="typescript">TypeScript</option>
             <option value="go">Go</option>
             <option value="java">Java</option>
@@ -16,56 +18,60 @@
         </div>
 
         <div class="flex items-center gap-2">
-          <BaseLabel>类型名称:</BaseLabel>
-          <BaseInput 
-            v-model="rootTypeName" 
+          <BaseLabel class="whitespace-nowrap">
+            {{ t('tools.codeGenerator.typeName') }}:
+          </BaseLabel>
+          <BaseInput
+            v-model="rootTypeName"
             placeholder="RootObject"
-            class="w-40"
-            @blur="generate"
+            class="w-40 font-mono"
           />
         </div>
 
-        <div class="w-px h-6 bg-border"></div>
+        <div class="hidden sm:block w-px h-6 bg-border"></div>
 
         <BaseButton size="sm" @click="generate">
-          <Sparkles class="w-4 h-4 mr-1" /> 生成
+          <Sparkles class="w-4 h-4 mr-1" /> {{ t('tools.codeGenerator.generate') }}
         </BaseButton>
 
         <BaseButton size="sm" variant="outline" @click="copyOutput">
-          <Copy class="w-4 h-4 mr-1" /> 复制
+          <Copy class="w-4 h-4 mr-1" /> {{ t('tools.codeGenerator.copy') }}
         </BaseButton>
 
         <div class="flex-1"></div>
 
         <BaseButton size="sm" variant="outline" @click="loadExample">
-          示例
+          {{ t('tools.codeGenerator.example') }}
         </BaseButton>
         <BaseButton size="sm" variant="destructive" @click="clear">
-          <Trash2 class="w-4 h-4 mr-1" /> 清空
+          <Trash2 class="w-4 h-4 mr-1" /> {{ t('tools.codeGenerator.clear') }}
         </BaseButton>
       </div>
 
-      <div v-if="error" class="mt-3 p-2 text-xs text-red-600 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800">
+      <div
+        v-if="error"
+        class="mt-3 p-2 text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800"
+      >
         {{ error }}
       </div>
     </BaseCard>
 
     <!-- Split View -->
-    <div class="flex-1 grid grid-cols-2 gap-4 min-h-0">
+    <div class="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 min-h-0">
       <!-- Input JSON -->
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2 min-h-[300px] lg:min-h-0">
         <div class="flex items-center gap-2 px-1">
           <FileJson class="w-4 h-4 text-muted-foreground" />
-          <span class="text-sm font-medium">输入 JSON</span>
+          <span class="text-sm font-medium">{{ t('tools.codeGenerator.inputJson') }}</span>
         </div>
         <div class="flex-1 border rounded-md overflow-hidden shadow-sm relative">
-          <div 
-            v-if="!inputJson" 
+          <div
+            v-if="!inputJson"
             class="absolute inset-0 flex items-center justify-center pointer-events-none z-10 bg-background/50 backdrop-blur-[1px]"
           >
             <div class="text-muted-foreground/40 text-sm font-medium select-none flex flex-col items-center gap-2">
               <FileJson class="w-10 h-10 opacity-20" />
-              <p>输入 JSON 数据</p>
+              <p>{{ t('tools.codeGenerator.inputJson') }}</p>
             </div>
           </div>
           <VueMonacoEditor
@@ -80,24 +86,24 @@
       </div>
 
       <!-- Output Code -->
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2 min-h-[300px] lg:min-h-0">
         <div class="flex items-center gap-2 px-1">
           <Code2 class="w-4 h-4 text-muted-foreground" />
-          <span class="text-sm font-medium">生成代码</span>
+          <span class="text-sm font-medium">{{ t('tools.codeGenerator.outputCode') }}</span>
         </div>
         <div class="flex-1 border rounded-md overflow-hidden shadow-sm relative">
-          <div 
-            v-if="!outputCode" 
+          <div
+            v-if="!outputCode"
             class="absolute inset-0 flex items-center justify-center pointer-events-none z-10 bg-background/50 backdrop-blur-[1px]"
           >
             <div class="text-muted-foreground/40 text-sm font-medium select-none flex flex-col items-center gap-2">
               <Code2 class="w-10 h-10 opacity-20" />
-              <p>生成的代码将显示在这里</p>
+              <p>{{ tr('生成的代码将显示在这里', 'Generated code will appear here') }}</p>
             </div>
           </div>
           <VueMonacoEditor
             v-model:value="outputCode"
-            :language="getLanguageMode()"
+            :language="languageMode"
             :theme="editorTheme"
             :options="{ ...editorOptions, readOnly: true }"
             class="h-full w-full"
@@ -110,6 +116,8 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { watchDebounced } from '@vueuse/core'
 import { FileJson, Code2, Sparkles, Copy, Trash2 } from 'lucide-vue-next'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -119,6 +127,9 @@ import BaseSelect from '@/components/ui/BaseSelect.vue'
 import { useCodeGenerator } from './useCodeGenerator'
 import { useThemeStore } from '@/stores/theme'
 import { storeToRefs } from 'pinia'
+
+const { t, locale } = useI18n()
+const tr = (zh: string, en: string) => (locale.value.startsWith('zh') ? zh : en)
 
 const {
   inputJson,
@@ -133,12 +144,14 @@ const {
   clear
 } = useCodeGenerator()
 
-const VueMonacoEditor = defineAsyncComponent(() => import('@guolao/vue-monaco-editor').then(m => m.VueMonacoEditor))
+const VueMonacoEditor = defineAsyncComponent(() =>
+  import('@guolao/vue-monaco-editor').then((m) => m.VueMonacoEditor)
+)
 
 const themeStore = useThemeStore()
 const { actualTheme } = storeToRefs(themeStore)
 
-const editorTheme = computed(() => actualTheme.value === 'dark' ? 'vs-dark' : 'vs')
+const editorTheme = computed(() => (actualTheme.value === 'dark' ? 'vs-dark' : 'vs'))
 
 const editorOptions = {
   automaticLayout: true,
@@ -147,13 +160,11 @@ const editorOptions = {
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
   fontSize: 13,
-  tabSize: 2,
+  tabSize: 2
 }
 
-function getLanguageMode() {
+const languageMode = computed(() => {
   switch (selectedLanguage.value) {
-    case 'typescript':
-      return 'typescript'
     case 'go':
       return 'go'
     case 'java':
@@ -163,17 +174,39 @@ function getLanguageMode() {
     case 'rust':
       return 'rust'
     case 'protobuf':
-      return 'protobuf'
+      return 'ini'
+    case 'typescript':
     default:
       return 'typescript'
   }
-}
+})
 
-// Auto-generate when input changes
-watch(inputJson, () => {
-  if (inputJson.value) {
+watchDebounced(
+  inputJson,
+  (val) => {
+    if (!val.trim()) {
+      outputCode.value = ''
+      error.value = ''
+    } else {
+      generate()
+    }
+  },
+  { debounce: 400 }
+)
+
+watch(selectedLanguage, () => {
+  if (inputJson.value.trim()) {
     generate()
   }
-}, { debounce: 500 } as any)
-</script>
+})
 
+watchDebounced(
+  rootTypeName,
+  () => {
+    if (inputJson.value.trim()) {
+      generate()
+    }
+  },
+  { debounce: 300 }
+)
+</script>

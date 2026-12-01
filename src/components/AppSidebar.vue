@@ -1,80 +1,99 @@
 <template>
-  <aside 
-    class="fixed inset-y-0 left-0 z-50 border-r bg-background transition-all duration-300 ease-in-out"
+  <aside
+    class="fixed inset-y-0 left-0 z-50 border-r bg-card/95 backdrop-blur transition-all duration-300 ease-in-out"
     :class="collapsed ? 'w-16' : 'w-64'"
   >
     <div class="flex h-full flex-col scrollbar-thin">
-      <!-- Logo & Search -->
-      <div class="border-b p-4 space-y-4">
-        <RouterLink to="/" class="flex items-center gap-2" :class="collapsed ? 'justify-center' : ''">
+      <!-- Logo -->
+      <div class="border-b h-14 px-4 flex items-center">
+        <RouterLink to="/" class="flex items-center gap-2.5 min-w-0" :class="collapsed ? 'justify-center w-full' : ''">
           <div
-            class="h-8 w-8 rounded-md flex items-center justify-center bg-primary text-primary-foreground text-xs font-bold flex-shrink-0"
+            class="h-8 w-8 rounded-lg flex items-center justify-center bg-primary text-primary-foreground text-xs font-bold flex-shrink-0 shadow-sm"
           >
             996
           </div>
-          <span v-if="!collapsed" class="font-semibold whitespace-nowrap overflow-hidden">{{ siteConfig.web }}</span>
+          <span v-if="!collapsed" class="font-semibold whitespace-nowrap truncate text-foreground">
+            {{ t('home.title') }}
+          </span>
         </RouterLink>
       </div>
 
       <!-- Navigation -->
-      <div class="flex-1 overflow-auto p-4 scrollbar-thin" :class="collapsed ? 'px-2' : ''">
-        <nav :class="collapsed ? 'space-y-1' : 'space-y-1'">
+      <div class="flex-1 overflow-auto p-3 scrollbar-thin" :class="collapsed ? 'px-2' : ''">
+        <nav class="space-y-1.5">
           <!-- Favorites -->
-          <div v-if="!collapsed">
-            <h3 class="mb-2 px-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <div v-if="!collapsed || favoritesList.length > 0" class="pb-2 mb-2 border-b border-border/60">
+            <h3
+              v-if="!collapsed"
+              class="mb-1.5 px-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5"
+            >
+              <Star class="h-3.5 w-3.5 text-amber-500" />
               {{ t('sidebar.favorites') }}
             </h3>
-            <div v-if="favoritesList.length === 0" class="px-2 text-sm text-muted-foreground">
+            <div v-if="!collapsed && favoritesList.length === 0" class="px-2 py-1 text-xs text-muted-foreground">
               {{ t('sidebar.noFavorites') }}
             </div>
-            <div v-else class="space-y-1">
+            <div v-else class="space-y-0.5">
               <RouterLink
                 v-for="toolKey in favoritesList"
                 :key="toolKey"
-                :to="toolsData[toolKey]?.path"
-                class="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground transition-colors"
+                :to="toolsData[toolKey]?.path || '/'"
+                class="flex items-center rounded-md py-1.5 text-sm hover:bg-accent hover:text-accent-foreground transition-colors"
+                :class="[
+                  isCurrentRoute(toolsData[toolKey]?.path) ? 'bg-primary/10 text-primary font-medium' : 'text-foreground/85',
+                  collapsed ? 'justify-center px-2' : 'gap-2 px-2',
+                ]"
+                :title="collapsed ? getToolTitle(toolsData[toolKey]) : ''"
               >
-                <component :is="getIcon(toolsData[toolKey]?.icon)" class="h-4 w-4 flex-shrink-0" />
-                <span>{{ toolsData[toolKey]?.label }}</span>
+                <component :is="getToolIcon(toolsData[toolKey]?.icon)" class="h-4 w-4 flex-shrink-0" />
+                <span v-if="!collapsed" class="truncate flex-1">{{ getToolTitle(toolsData[toolKey]) }}</span>
               </RouterLink>
             </div>
           </div>
 
           <!-- Tool Categories -->
-          <div v-for="category in categories" :key="category.name">
-            <div 
-              v-if="!collapsed" 
-              class="flex items-center justify-between px-2 py-2 mb-1 cursor-pointer rounded-md hover:bg-accent/50 text-foreground transition-all duration-200 group select-none"
+          <div v-for="category in categories" :key="category.name" class="space-y-0.5">
+            <button
+              v-if="!collapsed"
+              type="button"
+              class="flex w-full items-center justify-between px-2 py-1.5 cursor-pointer rounded-md hover:bg-accent/60 text-foreground transition-all duration-200 group select-none text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-expanded="!isCategoryCollapsed(category.name)"
               @click="toggleCategory(category.name)"
             >
-              <div class="flex items-center gap-2 font-medium text-sm text-foreground/80 group-hover:text-foreground">
-                <component 
-                  :is="getCategoryIcon(category.name)" 
-                  class="h-4 w-4 opacity-70 group-hover:opacity-100 transition-opacity" 
+              <span class="flex items-center gap-2 font-medium text-sm text-foreground/85 group-hover:text-foreground min-w-0">
+                <component
+                  :is="getCategoryIcon(category.name)"
+                  class="h-4 w-4 flex-shrink-0 opacity-75 group-hover:opacity-100 transition-opacity text-primary"
                 />
-                <span>{{ getCategoryName(category.name) }}</span>
-              </div>
-              <ChevronRight 
-                class="h-4 w-4 text-muted-foreground/50 group-hover:text-muted-foreground transition-transform duration-200"
+                <span class="truncate">{{ getCategoryName(category.name) }}</span>
+              </span>
+              <ChevronRight
+                class="h-4 w-4 flex-shrink-0 text-muted-foreground/60 group-hover:text-muted-foreground transition-transform duration-200"
                 :class="{ 'rotate-90': !isCategoryCollapsed(category.name) }"
               />
-            </div>
-            <div class="space-y-1" v-show="collapsed || !isCategoryCollapsed(category.name)">
-              <div :class="{ 'pl-4 border-l ml-4 border-border space-y-1 my-1': !collapsed }">
+            </button>
+
+            <div class="space-y-0.5" v-show="collapsed || !isCategoryCollapsed(category.name)">
+              <div :class="!collapsed ? 'pl-3 border-l ml-3.5 border-border/70 space-y-0.5 my-0.5' : 'space-y-0.5 py-1 border-b border-border/40 last:border-0'">
                 <RouterLink
                   v-for="tool in category.tools"
                   :key="tool.path"
                   :to="tool.path"
                   class="flex items-center rounded-md py-1.5 text-sm hover:bg-accent hover:text-accent-foreground transition-colors group"
                   :class="[
-                    { 'bg-accent text-accent-foreground': isCurrentRoute(tool.path) },
-                    collapsed ? 'justify-center px-2' : 'gap-2 px-2'
+                    isCurrentRoute(tool.path)
+                      ? 'bg-primary/10 text-primary font-medium'
+                      : 'text-foreground/80',
+                    collapsed ? 'justify-center px-2' : 'gap-2 px-2',
                   ]"
-                  :title="collapsed ? t(`${tool.i18nKey}.title`, tool.label) : ''"
+                  :title="collapsed ? getToolTitle(tool) : ''"
                 >
-                  <component :is="getIcon(tool.icon)" class="h-4 w-4 flex-shrink-0" />
-                  <span v-if="!collapsed" class="flex-1">{{ t(`${tool.i18nKey}.title`, tool.label) }}</span>
-                  <span v-if="!collapsed && tool.isNew" class="inline-flex items-center rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">
+                  <component :is="getToolIcon(tool.icon)" class="h-4 w-4 flex-shrink-0" />
+                  <span v-if="!collapsed" class="flex-1 truncate">{{ getToolTitle(tool) }}</span>
+                  <span
+                    v-if="!collapsed && tool.isNew"
+                    class="inline-flex items-center rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary flex-shrink-0"
+                  >
                     {{ t('sidebar.newBadge') }}
                   </span>
                 </RouterLink>
@@ -85,8 +104,9 @@
       </div>
 
       <!-- Bottom Actions -->
-      <div class="border-t p-4" :class="collapsed ? 'px-2' : ''">
+      <div class="border-t p-3" :class="collapsed ? 'px-2' : ''">
         <button
+          type="button"
           @click="toggleTheme"
           class="flex w-full items-center rounded-md px-2 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground transition-colors"
           :class="collapsed ? 'justify-center' : 'gap-2'"
@@ -105,13 +125,9 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { 
-  Sun, Moon, Text, Lock, Binary, Link as LinkIcon, QrCode, IdCard, FileJson, ChevronRight,
-  Shield, Image, Fingerprint, Code2, ArrowLeftRight, Folder, Search,
-  GitCompare, Network, FileCode, Table, FileSignature, Hash, BookOpen,
-} from 'lucide-vue-next'
-import { siteConfig } from '@/config/site'
-import { toolsData, getToolsByCategory } from '@/lib/tools-data'
+import { Sun, Moon, ChevronRight, Star } from 'lucide-vue-next'
+import { toolsData, getToolsByCategory, type Tool } from '@/lib/tools-data'
+import { getToolIcon, getCategoryIcon } from '@/lib/tool-icons'
 import { useFavoritesStore } from '@/stores/favorites'
 import { useThemeStore } from '@/stores/theme'
 import { storeToRefs } from 'pinia'
@@ -120,7 +136,7 @@ defineProps<{
   collapsed?: boolean
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const route = useRoute()
 const favoritesStore = useFavoritesStore()
 const themeStore = useThemeStore()
@@ -129,58 +145,22 @@ const { favoritesList } = storeToRefs(favoritesStore)
 const { actualTheme } = storeToRefs(themeStore)
 const { toggleTheme } = themeStore
 
-// 图标映射
-const iconMap: Record<string, any> = {
-  Hash, FileSignature, Shield, BookOpen,
-  Text,
-  Lock,
-  Binary,
-  Link: LinkIcon,
-  QrCode,
-  IdCard,
-  FileJson,
-  Code2,
-  Search,
-  GitCompare,
-  Network,
-  ArrowLeftRight,
-  FileCode,
-  Table,
+function getToolTitle(tool?: Tool): string {
+  if (!tool) return ''
+  const key = `${tool.i18nKey}.title`
+  return te(key) ? t(key) : tool.label
 }
 
-const categoryIcons: Record<string, any> = {
-  Learning_Tools: BookOpen,
-  Document_Tools: FileSignature,
-  Converters: ArrowLeftRight,
-  pki: Shield,
-  Encryption_Tools: Lock,
-  Security_Tools: Shield,
-  Image_Videos: Image,
-  ID_Generators: Fingerprint,
-  Development: Code2,
+function isCurrentRoute(path?: string) {
+  return !!path && route.path === path
 }
 
-function getIcon(iconName?: string) {
-  return iconMap[iconName || 'Text'] || Text
-}
-
-function getCategoryIcon(categoryName: string) {
-  return categoryIcons[categoryName] || Folder
-}
-
-function isCurrentRoute(path: string) {
-  return route.path === path
-}
-
-// 获取分类显示名称
 function getCategoryName(categoryKey: string) {
   const key = `sidebar.categories.${categoryKey}`
-  return t(key)
+  return te(key) ? t(key) : categoryKey
 }
 
-// 按分类组织工具
 const categories = computed(() => getToolsByCategory())
-
 const collapsedCategories = ref<Set<string>>(new Set())
 
 function toggleCategory(categoryName: string) {
@@ -197,11 +177,10 @@ function isCategoryCollapsed(categoryName: string) {
   return collapsedCategories.value.has(categoryName)
 }
 
-// 自动展开当前路由所在的分类
 watch(
   () => route.path,
   (path) => {
-    const tool = Object.values(toolsData).find(t => t.path === path)
+    const tool = Object.values(toolsData).find(item => item.path === path)
     if (tool && tool.category) {
       const newSet = new Set(collapsedCategories.value)
       if (newSet.has(tool.category)) {
@@ -210,7 +189,6 @@ watch(
       }
     }
   },
-  { immediate: true }
+  { immediate: true },
 )
 </script>
-

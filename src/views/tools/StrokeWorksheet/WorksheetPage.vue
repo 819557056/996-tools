@@ -69,7 +69,7 @@ function getCellX(columnIndex: number): number {
 
 function getGlyphTransform(columnIndex: number, y: number): string {
   const inset = props.cellMm * 0.02
-  const scale = props.cellMm / 1024
+  const scale = (props.cellMm - inset * 2) / 1024
   return `translate(${getCellX(columnIndex) + inset} ${y + inset}) scale(${scale}) translate(0 900) scale(1 -1)`
 }
 

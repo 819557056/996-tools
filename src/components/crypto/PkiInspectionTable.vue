@@ -35,7 +35,8 @@ const states = computed(() => ({
         <th scope="row" class="font-medium">{{ check.item }}</th>
         <td class="font-medium" :class="{
           'text-green-700 dark:text-green-400': check.state === 'passed',
-          'text-amber-800 dark:text-amber-400': check.state === 'failed' || check.state === 'unsupported',
+          'text-red-700 dark:text-red-400': check.state === 'failed',
+          'text-amber-800 dark:text-amber-400': check.state === 'unsupported',
           'text-muted-foreground': check.state === 'parsed' || check.state === 'empty' || check.state === 'pending',
         }">{{ states[check.state] }}</td>
         <td>

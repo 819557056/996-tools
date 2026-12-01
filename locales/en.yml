@@ -1,16 +1,17 @@
 home:
   title: '996 Tools'
-  subtitle: 'Love 996, work starts with improving efficiency.'
-  slogan: 'Love 996, work starts with improving efficiency'
+  subtitle: 'Say no to 996 — boost your efficiency instead.'
+  slogan: 'Say no to 996 — boost your efficiency'
   search: 'Search tools...'
   categories:
     all: 'All Tools'
-    favorites: 'My Favorites'
+    favorites: 'Favorites'
+    recent: 'Recent'
     newest: 'Newest'
 
 search:
   title: 'Search'
-  placeholder: 'Search tools...'
+  placeholder: 'Search tools, keywords or categories...'
   noResults: 'No tools found'
   navigate: 'Navigate'
   select: 'Select'
@@ -19,10 +20,11 @@ search:
 nav:
   home: 'Home'
   about: 'About'
-  darkMode: 'Dark mode'
-  lightMode: 'Light mode'
+  darkMode: 'Switch to dark mode'
+  lightMode: 'Switch to light mode'
   toggleTheme: 'Toggle theme'
   language: 'Language'
+  requestTool: 'Request a Tool'
 
 sidebar:
   search: 'Search tools...'
@@ -31,6 +33,8 @@ sidebar:
   newBadge: 'New'
   lightMode: 'Light mode'
   darkMode: 'Dark mode'
+  expand: 'Expand sidebar'
+  collapse: 'Collapse sidebar'
   categories:
     Learning_Tools: 'Learning Tools'
     Document_Tools: 'Electronic Signatures'
@@ -43,14 +47,14 @@ sidebar:
     PKI: 'Public Key Infrastructure'
     Development: 'Development'
     Converters: 'Converters'
-    encoding-manage: 'encoding-manage'
+    encoding-manage: 'Encoding Management'
 
 tools:
   sslCertificate:
-    title: 'SSL certificate generator'
+    title: 'SSL Certificate Generator'
     description: 'Create a test root CA and issue HTTPS certificates locally in your browser.'
   strokeWorksheet:
-    title: 'Chinese stroke worksheet'
+    title: 'Chinese Stroke Worksheet'
     description: 'Enter Chinese characters to make stroke-order, tracing, and practice grids on A4 paper.'
     settings: 'Worksheet settings'
     characters: 'Characters'
@@ -97,41 +101,41 @@ tools:
     title: PFX / PKCS#12
     description: Package a key and certificate chain in a password-protected PFX / P12
   selfSignedCertificate:
-    title: Self-signed certificate
+    title: Self-signed Certificate
     description: Create RSA, ECDSA or SM2 self-signed certificates in the browser
   certificateChain:
-    title: Certificate chain validation
+    title: Certificate Chain Validation
     description: Check signatures, validity, CA constraints and explicit trust anchors offline
   certificateVerify:
-    title: Certificate signature verification
+    title: Certificate Signature Verification
     description: Verify certificate signatures or data signatures using certificate keys
   certificateEncrypt:
-    title: Certificate encryption
+    title: Certificate Encryption
     description: Encrypt using RSA / SM2 certificate keys and decrypt using private keys
   certificateEnvelope:
-    title: Certificate digital envelope
+    title: Certificate Digital Envelope
     description: Create and open CMS digital envelopes with recipient certificates
   pdfVerify:
-    title: "Local PDF verification"
+    title: "Local PDF Verification"
     description: "Check PDF signatures, digests, certificates and byte coverage offline"
   crlVerify:
-    title: "Verify CRL signature"
+    title: "Verify CRL Signature"
     description: "Inspect a certificate revocation list (CRL) and verify its signature with the issuing CA certificate"
   offlineRevocation:
     title: "Offline OCSP / CRL"
     description: "Create OCSP requests and test responses; verify OCSP and CRLs offline"
   fileDigest:
-    title: "File digest"
+    title: "File Digest"
     description: "Compute MD5, SHA-1, SHA-256 and SM3 locally in chunks"
   oidExplorer:
-    title: "OID explorer"
+    title: "OID Explorer"
     description: "Look up identifiers, names, categories and parent nodes"
   categories:
     encoder-decoder: 'Encoder/Decoder'
     generator: 'Generator'
     hash: 'Hash'
     formatter: 'Formatter'
-  
+
   base64:
     title: 'Base64 Encoder/Decoder'
     description: 'Encode and decode strings using Base64 encoding'
@@ -141,7 +145,7 @@ tools:
     decode: 'Decode'
     encodeBtn: 'Encode to Base64'
     decodeBtn: 'Decode from Base64'
-    
+
   url:
     title: 'URL Encoder/Decoder'
     description: 'Encode and decode URL strings'
@@ -151,7 +155,7 @@ tools:
     decode: 'Decode'
     encodeBtn: 'Encode URL'
     decodeBtn: 'Decode URL'
-    
+
   uuid:
     title: 'UUID Generator'
     description: 'Generate Universally Unique Identifiers (UUID)'
@@ -160,33 +164,33 @@ tools:
     generate: 'Generate'
     uppercase: 'Uppercase'
     withHyphens: 'With hyphens'
-    
+
   nanoid:
-    title: 'Nanoid Generator'
-    description: 'Generate unique IDs using Nanoid'
+    title: 'Nano ID Generator'
+    description: 'Generate unique IDs using Nano ID with custom length and alphabet'
     length: 'Length'
     alphabet: 'Alphabet'
     quantity: 'Quantity'
     generate: 'Generate'
-    
+
   ulid:
     title: 'ULID Generator'
-    description: 'Generate Universally Unique Lexicographically Sortable Identifier'
+    description: 'Generate Universally Unique Lexicographically Sortable Identifiers'
     quantity: 'Quantity'
     generate: 'Generate'
-    
+
   hashTextGenerator:
     title: 'Hash Text Generator'
-    description: 'Generate hashes (MD5, SHA1, SHA256, etc.) for text'
+    description: 'Generate hashes (MD5, SHA1, SHA256, SHA3, SM3, etc.) for text'
     supportedAlgos: 'Supported algorithms:'
     securityNote: 'Security Note:'
-    securityWarning: 'MD5 and SHA1 are considered insecure and should not be used for security-critical applications (e.g., password storage). SHA-256 or stronger algorithms are recommended.'
+    securityWarning: 'MD5 and SHA1 are considered insecure and should not be used for security-critical applications. SHA-256, SHA-3 or SM3 are recommended.'
     outputFormat: 'Output Format'
     outputFormatDesc: 'Set how the hash value is displayed (e.g. Hex or Base64), not the input text encoding.'
 
   password:
     title: 'Password Generator'
-    description: 'Generate secure random passwords'
+    description: 'Generate cryptographically strong random passwords'
     length: 'Length'
     quantity: 'Quantity'
     uppercase: 'Uppercase (A-Z)'
@@ -194,7 +198,7 @@ tools:
     numbers: 'Numbers (0-9)'
     symbols: 'Symbols (!#$%...)'
     generate: 'Generate'
-    
+
   md5:
     title: 'MD5 Hash'
     description: 'Calculate MD5 hash of text'
@@ -202,7 +206,7 @@ tools:
     output: 'Hash result'
     calculate: 'Calculate'
     uppercase: 'Uppercase'
-    
+
   sha1:
     title: 'SHA-1 Hash'
     description: 'Calculate SHA-1 hash of text'
@@ -210,7 +214,7 @@ tools:
     output: 'Hash result'
     calculate: 'Calculate'
     uppercase: 'Uppercase'
-    
+
   sha256:
     title: 'SHA-256 Hash'
     description: 'Calculate SHA-256 hash of text'
@@ -218,10 +222,10 @@ tools:
     output: 'Hash result'
     calculate: 'Calculate'
     uppercase: 'Uppercase'
-    
+
   json:
     title: 'JSON Formatter'
-    description: 'Format and validate JSON data'
+    description: 'View, validate, format, minify, escape and convert JSON data'
     input: 'Input JSON'
     output: 'Formatted JSON'
     format: 'Format'
@@ -280,16 +284,16 @@ tools:
     inputJson: 'JSON Data'
     visualizationView: 'Visualization View'
     tips: 'Tips'
-    
+
   qrcode:
     title: 'QR Code Generator'
-    description: 'Generate QR codes from text or URLs'
+    description: 'Generate custom-styled QR codes for text, URLs, WiFi and more'
     input: 'Input text or URL'
     size: 'Size'
     errorCorrection: 'Error Correction'
     generate: 'Generate'
     download: 'Download'
-    
+
   lorem:
     title: 'Lorem Ipsum Generator'
     description: 'Generate placeholder text'
@@ -301,7 +305,7 @@ tools:
 
   transcoding:
     title: 'Encoding Converter'
-    description: 'Professional modern encoding converter supporting GBK/UTF-8 conversion and Base64/Hex/Text formats.'
+    description: 'Modern encoding converter supporting GBK/UTF-8 conversion and Base64/Hex/Text formats.'
 
   certificate-encoding-converter:
     title: 'Certificate Encoding Converter'
@@ -361,7 +365,7 @@ tools:
       usageItem4: 'File download: Conversion results can be downloaded as files with custom extensions'
 
   certificate-parser:
-    title: 'ASN.1 decoder'
+    title: 'ASN.1 Decoder'
     description: 'Explore the ASN.1 structure and bytes of certificates, keys, and messages.'
     input: 'Input'
     output: 'Output'
@@ -369,7 +373,7 @@ tools:
 
   binary-viewer:
     title: 'Binary Viewer'
-    description: 'View binary content of files in hexadecimal format'
+    description: 'Inspect binary content of files or text in paginated hexadecimal format'
     upload: 'Upload File'
     uploadHint: 'Click or drag file here to upload'
     selectFile: 'Select File'
@@ -392,40 +396,48 @@ tools:
       formatItem2: 'Hexadecimal Column: Displays the hexadecimal value of each byte'
       formatItem3: 'ASCII Column: Displays corresponding printable ASCII characters (non-printable characters shown as dots)'
       usage: 'Usage'
-      usageItem1: 'Upload any type of file for viewing'
+      usageItem1: 'Upload any type of file for paginated inspection'
       usageItem2: 'Adjust the number of bytes displayed per line (8-32 bytes)'
       usageItem3: 'Set starting offset to adjust address display'
 
   certificate-viewer:
     title: 'Certificate Viewer'
-    description: 'Certificate Viewer'
+    description: 'Inspect X.509 & GM SM2 certificate fields, fingerprints, and extensions'
     input: 'Input'
     output: 'Output'
     action: 'Execute'
 
+  sm2Encrypt:
+    title: 'SM2 Encrypt / Decrypt'
+    description: 'SM2 public-key encryption & decryption supporting C1C3C2 / C1C2C3 and ASN.1 DER'
+
+  sm2Sign:
+    title: 'SM2 Sign / Verify'
+    description: 'SM2 digital signature & verification with standard SM3+ZA preprocessing, DER and PKCS#7'
+
+  sm2tool:
+    title: 'SM2 Suite'
+    description: 'All-in-one SM2 key generation, encryption/decryption, and signing/verification'
+
+  sm4tool:
+    title: 'SM4 Cipher'
+    description: 'SM4 block cipher encryption and decryption (ECB / CBC modes)'
+
+  digitalEnvelope:
+    title: 'Digital Envelope'
+    description: 'SM2 + SM4 digital envelope generation and decryption based on GM/T 0010'
+
   formatConverter:
-    title: 'Format Converter'
+    title: 'Config Format Converter'
     description: 'Convert between JSON, YAML, TOML, XML, CSV, INI, Properties and more'
 
   yamlTomlEditor:
     title: 'YAML/TOML/Properties Editor'
-    description: 'Configuration file editor with real-time syntax validation for YAML, TOML and Properties formats, with indentation detection and formatting'
+    description: 'Configuration file editor with real-time syntax validation, indentation detection and formatting'
 
   csvAdvanced:
     title: 'CSV Advanced Tools'
-    description: 'CSV split, column extraction, SQL generation and more'
-
-  sm2tool:
-    title: 'SM2 Tool'
-    description: 'SM2 Encryption/Decryption/Signature/Verification'
-
-  sm4tool:
-    title: 'SM4 Tool'
-    description: 'SM4 Block Cipher Algorithm (ECB/CBC)'
-
-  digitalEnvelope:
-    title: 'Digital Envelope'
-    description: 'Digital Envelope Generation and Decryption based on GM/T 0010'
+    description: 'CSV splitting, column extraction & reordering, SQL INSERT generation and more'
 
 common:
   copy: 'Copy'

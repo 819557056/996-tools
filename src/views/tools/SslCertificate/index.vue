@@ -13,7 +13,7 @@ import {
 } from 'lucide-vue-next'
 import {
   dateInputValue, inspectPrivateKeyEnvelope, inspectPublicKeyEnvelope, parseCertificateAddress, subjectDisplay,
-  rootCaProfiles, rootCaSubject,
+  rootCaProfiles, rootCaSubject, rootCaSubjectText,
   type CertificateAddress, type SubjectFields
 } from '@/utils/ssl/config'
 
@@ -41,9 +41,11 @@ const days = computed(() => validityPreset.value === 'custom' ? Number(customDay
 const keySource = ref<'generate' | 'import'>('generate')
 const rootAlgorithm = ref('rsa-2048')
 const rootProfile = computed(() => rootCaProfiles.find(item => item.id === rootAlgorithm.value)!)
-const rootSubjectText = computed(() => `CN=${rootProfile.value.commonName},ou=test,ou=xcf,c=cn`)
+const rootSubjectText = computed(() => rootCaSubjectText(rootProfile.value.commonName))
 const rootDays = ref<number | string>(3650)
 const importMethod = ref<'file' | 'paste'>('file')
+const draggingPrivate = ref(false)
+const draggingPublic = ref(false)
 const privateKeyText = ref('')
 const publicKeyText = ref('')
 const importedFile = ref<{ name: string; format: string; pem: string } | null>(null)
@@ -182,8 +184,21 @@ async function readPrivateKey(file?: File) {
     if (version === readVersion) readingFile.value = false
   }
 }
-function onFileChange(event: Event) { void readPrivateKey((event.target as HTMLInputElement).files?.[0]) }
-function onDrop(event: DragEvent) { void readPrivateKey(event.dataTransfer?.files[0]) }
+function onFileChange(event: Event) {
+  const el = event.target as HTMLInputElement
+  const f = el.files?.[0]
+  el.value = ''
+  void readPrivateKey(f)
+}
+function onPrivateDragLeave(event: DragEvent) {
+  const zone = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (!zone || !related || !zone.contains(related)) draggingPrivate.value = false
+}
+function onDrop(event: DragEvent) {
+  draggingPrivate.value = false
+  void readPrivateKey(event.dataTransfer?.files[0])
+}
 
 async function readPublicKey(file?: File) {
   if (!file) return
@@ -205,8 +220,21 @@ async function readPublicKey(file?: File) {
     if (version === publicReadVersion) readingPublicFile.value = false
   }
 }
-function onPublicFileChange(event: Event) { void readPublicKey((event.target as HTMLInputElement).files?.[0]) }
-function onPublicDrop(event: DragEvent) { void readPublicKey(event.dataTransfer?.files[0]) }
+function onPublicFileChange(event: Event) {
+  const el = event.target as HTMLInputElement
+  const f = el.files?.[0]
+  el.value = ''
+  void readPublicKey(f)
+}
+function onPublicDragLeave(event: DragEvent) {
+  const zone = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (!zone || !related || !zone.contains(related)) draggingPublic.value = false
+}
+function onPublicDrop(event: DragEvent) {
+  draggingPublic.value = false
+  void readPublicKey(event.dataTransfer?.files[0])
+}
 
 async function goToStep(value: number) {
   if (running.value) return
@@ -375,7 +403,7 @@ function downloadConfiguration() {
               <h3 class="ssl-import-field-title"><KeyRound /> 站点私钥 <span>必填</span></h3>
               <template v-if="importMethod === 'file'">
                 <input ref="fileInput" type="file" accept=".pem,.key,.txt" class="ssl-hidden-input" tabindex="-1" aria-label="选择 PEM 私钥文件" @change="onFileChange" />
-                <button class="ssl-dropzone" type="button" :disabled="readingFile" :aria-invalid="!!fileError || attempted && !!keyError" @click="fileInput?.click()" @dragover.prevent @drop.prevent="onDrop"><Upload /><strong>{{ readingFile ? '正在本地读取…' : importedFile ? importedFile.name : '点击选择，或将私钥文件拖到这里' }}</strong><span>{{ importedFile ? `已读取 ${importedFile.format} 封装` : 'PEM 格式 · .key / .pem · 最大 256 KB' }}</span></button>
+                <button class="ssl-dropzone" :class="{ dragging: draggingPrivate }" type="button" :disabled="readingFile" :aria-invalid="!!fileError || attempted && !!keyError" @click="fileInput?.click()" @dragover.prevent="draggingPrivate = true" @dragleave="onPrivateDragLeave" @drop.prevent="onDrop"><Upload /><strong>{{ readingFile ? '正在本地读取…' : importedFile ? importedFile.name : '点击选择，或将私钥文件拖到这里' }}</strong><span>{{ importedFile ? `已读取 ${importedFile.format} 封装` : 'PEM 格式 · .key / .pem · 最大 256 KB' }}</span></button>
                 <button v-if="importedFile" type="button" class="ssl-text-button ssl-remove-file" @click="clearPrivateKey"><X /> 移除私钥</button>
                 <p v-if="fileError" class="ssl-error" role="alert">{{ fileError }}</p>
               </template>
@@ -384,7 +412,7 @@ function downloadConfiguration() {
               <h3 class="ssl-import-field-title ssl-public-key-title"><ShieldCheck /> 站点公钥 <span>必填</span></h3>
               <template v-if="importMethod === 'file'">
                 <input ref="publicFileInput" type="file" accept=".pem,.pub,.txt" class="ssl-hidden-input" tabindex="-1" aria-label="选择 PEM 公钥文件" @change="onPublicFileChange" />
-                <button class="ssl-dropzone" type="button" :disabled="readingPublicFile" :aria-invalid="!!publicFileError || attempted && !!publicKeyError" @click="publicFileInput?.click()" @dragover.prevent @drop.prevent="onPublicDrop"><Upload /><strong>{{ readingPublicFile ? '正在本地读取…' : importedPublicFile ? importedPublicFile.name : '点击选择，或将公钥文件拖到这里' }}</strong><span>{{ importedPublicFile ? `已读取 ${importedPublicFile.format} 封装` : 'PEM 格式 · .pub / .pem · 最大 256 KB' }}</span></button>
+                <button class="ssl-dropzone" :class="{ dragging: draggingPublic }" type="button" :disabled="readingPublicFile" :aria-invalid="!!publicFileError || attempted && !!publicKeyError" @click="publicFileInput?.click()" @dragover.prevent="draggingPublic = true" @dragleave="onPublicDragLeave" @drop.prevent="onPublicDrop"><Upload /><strong>{{ readingPublicFile ? '正在本地读取…' : importedPublicFile ? importedPublicFile.name : '点击选择，或将公钥文件拖到这里' }}</strong><span>{{ importedPublicFile ? `已读取 ${importedPublicFile.format} 封装` : 'PEM 格式 · .pub / .pem · 最大 256 KB' }}</span></button>
                 <button v-if="importedPublicFile" type="button" class="ssl-text-button ssl-remove-file" @click="clearPublicKey"><X /> 移除公钥</button>
                 <p v-if="publicFileError" class="ssl-error" role="alert">{{ publicFileError }}</p>
               </template>
@@ -454,7 +482,7 @@ function downloadConfiguration() {
 
         <section v-else-if="generated" class="ssl-result-section">
           <div class="ssl-result-intro"><span class="ssl-result-symbol"><ShieldCheck /></span><span class="ssl-success-label"><Check /> 签名与密钥配对校验通过</span><h2 data-step-heading tabindex="-1">根证书和 SSL 证书已生成</h2><p>有效期至 {{ formatDate(notAfter) }}，请下载并保存本次文件。</p></div>
-          <div class="ssl-bundle-download"><div><strong>先下载站点部署包</strong><p>含站点证书、公钥、{{ keySource === 'generate' ? '私钥及' : '' }}使用说明。</p></div><button type="button" class="ssl-primary-button" @click="saveBundle" :disabled="downloading"><Download /> {{ downloading ? '正在打包…' : '下载站点证书包' }}</button></div>
+          <div class="ssl-bundle-download"><div><strong>先下载站点部署包</strong><p>含完整证书链 fullchain.pem、站点证书、公钥、{{ keySource === 'generate' ? '私钥及' : '' }}使用说明。</p></div><button type="button" class="ssl-primary-button" @click="saveBundle" :disabled="downloading"><Download /> {{ downloading ? '正在打包…' : '下载站点证书包' }}</button></div>
           <p v-if="downloadError" class="ssl-error" role="alert">{{ downloadError }}</p>
           <h3 class="ssl-file-group-title">站点部署文件</h3>
           <div class="ssl-result-files"><div v-for="file in expectedFiles" :key="file.name" class="ssl-result-file"><span class="ssl-file-symbol"><KeyRound v-if="file.secret" /><FileText v-else-if="file.name.endsWith('.txt')" /><ShieldCheck v-else /></span><div><strong>{{ file.name }} <span>{{ file.label }}</span></strong><p>{{ file.description }}</p></div><button type="button" class="ssl-file-download" :aria-label="`下载 ${file.name}`" :title="downloaded.includes(file.name) ? '再次下载' : '下载文件'" @click="saveFile(file)"><Download /><span>下载</span></button></div></div>

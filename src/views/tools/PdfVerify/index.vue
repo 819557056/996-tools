@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ShieldCheck, FileCheck, Download } from 'lucide-vue-next'
+import { ShieldCheck, FileCheck, Download, Upload } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PkiMaterialInput from '@/components/crypto/PkiMaterialInput.vue'
 import EncodedOutput from '@/components/crypto/EncodedOutput.vue'
@@ -13,17 +13,59 @@ const { locale } = useI18n()
 const tr = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
 const file = ref<File>(), certificate = ref(''), publicKey = ref(''), userId = ref('1234567812345678')
 const report = ref<PdfReport>(), busy = ref(false), error = ref(''), inputEpoch = ref(0)
+const dragging = ref(false)
 let worker: Worker | undefined, revision = 0
+
 function cancel() { revision++; worker?.terminate(); worker = undefined; busy.value = false }
-function clear() { cancel(); inputEpoch.value++; file.value = undefined; certificate.value = ''; publicKey.value = ''; userId.value = '1234567812345678'; report.value = undefined; error.value = '' }
+function clear() {
+  cancel()
+  dragging.value = false
+  inputEpoch.value++
+  file.value = undefined
+  certificate.value = ''
+  publicKey.value = ''
+  userId.value = '1234567812345678'
+  report.value = undefined
+  error.value = ''
+}
 watch([file, certificate, publicKey, userId], () => { cancel(); report.value = undefined; error.value = '' }, { flush: 'sync' })
 onBeforeUnmount(cancel)
+
+function onFileChange(event: Event) {
+  const inputEl = event.target as HTMLInputElement
+  const chosen = inputEl.files?.[0]
+  inputEl.value = ''
+  if (chosen) file.value = chosen
+}
+
+function onDragOver(event: DragEvent) {
+  event.preventDefault()
+  if (!busy.value) dragging.value = true
+}
+
+function onDragLeave(event: DragEvent) {
+  const zone = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (!zone || !related || !zone.contains(related)) {
+    dragging.value = false
+  }
+}
+
+function onDrop(event: DragEvent) {
+  event.preventDefault()
+  dragging.value = false
+  if (busy.value) return
+  const dropped = event.dataTransfer?.files?.[0]
+  if (dropped) file.value = dropped
+}
+
 const translated = (value: string) => {
   const split = value.indexOf(' / ')
   return split >= 0 && /[\u3400-\u9fff]/.test(value.slice(0, split)) ? tr(value.slice(0, split), value.slice(split + 3)) : value
 }
 const statusText = (status: PdfStatus) => status === 'pass' ? tr('通过', 'Passed') : status === 'fail' ? tr('未通过', 'Failed') : tr('暂不支持', 'Unsupported')
 const statusClass = (status: PdfStatus) => status === 'pass' ? 'text-green-700 dark:text-green-400' : status === 'fail' ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'
+
 async function verify() {
   if (busy.value || !file.value) return
   report.value = undefined; error.value = ''; busy.value = true
@@ -58,8 +100,34 @@ function saveReport() { if (report.value) downloadBlob(new Blob([JSON.stringify(
     <div class="grid xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6 items-start">
       <form class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" @submit.prevent="verify">
         <fieldset :key="inputEpoch" :disabled="busy" class="space-y-5 min-w-0">
-          <label class="block text-sm space-y-2"><span>{{ tr('PDF 文件（最多 20 MiB）', 'PDF file (up to 20 MiB)') }}</span><input type="file" accept=".pdf,application/pdf" class="tool-input" @change="file = ($event.target as HTMLInputElement).files?.[0]" /></label>
-          <p v-if="file" class="text-xs break-all text-muted-foreground">{{ file.name }} · {{ file.size.toLocaleString() }} {{ tr('字节', 'bytes') }}</p>
+          <div class="space-y-2">
+            <span class="block text-sm font-medium">{{ tr('PDF 文件（最多 20 MiB）', 'PDF file (up to 20 MiB)') }}</span>
+            <label
+              class="group relative flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors focus-within:ring-2 focus-within:ring-ring"
+              :class="dragging ? 'border-primary bg-primary/10' : 'border-muted-foreground/35 bg-muted/20 hover:border-primary/60 hover:bg-muted/40'"
+              @dragover="onDragOver"
+              @dragleave="onDragLeave"
+              @drop="onDrop"
+            >
+              <Upload class="pointer-events-none size-6 transition-colors" :class="dragging ? 'text-primary' : 'text-muted-foreground group-hover:text-primary'" />
+              <span class="pointer-events-none text-sm font-medium text-foreground break-words">
+                {{ dragging ? tr('松开鼠标导入 PDF 文件', 'Drop PDF file here') : tr('点击选择或拖拽已签名 PDF 到此处', 'Click to choose or drop a signed PDF here') }}
+              </span>
+              <span v-if="file" class="pointer-events-none max-w-full rounded bg-primary/10 px-2 py-0.5 font-mono text-xs text-primary break-all">
+                {{ file.name }} · {{ file.size.toLocaleString() }} {{ tr('字节', 'bytes') }}
+              </span>
+              <span v-else class="pointer-events-none text-xs text-muted-foreground">
+                {{ tr('支持 CMS / PAdES / CAdES 及国密 GM/T 0031 / GB/T 38540 SES 签章', 'Supports CMS / PAdES / CAdES and GM SES seals') }}
+              </span>
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                :aria-label="tr('选择 PDF 文件', 'Choose PDF file')"
+                class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                @change="onFileChange"
+              />
+            </label>
+          </div>
           <details class="space-y-4"><summary class="text-sm cursor-pointer text-muted-foreground">{{ tr('外部验签材料（可选）', 'External verification material (optional)') }}</summary>
             <PkiMaterialInput v-model="certificate" :label="tr('签名者证书', 'Signer certificate')" header="CERTIFICATE" optional />
             <PkiMaterialInput v-model="publicKey" :label="tr('公钥', 'Public key')" header="PUBLIC KEY" optional :hint="tr('SPKI PEM / Base64 / Hex 或 SM2 裸公钥', 'SPKI PEM / Base64 / Hex or raw SM2 public key')" />

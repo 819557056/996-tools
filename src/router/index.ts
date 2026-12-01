@@ -2,6 +2,9 @@ import { createRouter, createWebHistory } from 'vue-router'
 import DashboardLayout from '../layouts/DashboardLayout.vue'
 import HomeView from '../views/HomeView.vue'
 import { localPkiTools } from '../lib/local-pki-tools'
+import { getToolByPath } from '../lib/tools-data'
+import { recordRecentTool } from '../composables/useSearchDialog'
+import i18n from '../plugins/i18n'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -150,16 +153,35 @@ const router = createRouter({
           name: 'csv-advanced',
           component: () => import('../views/tools/CsvAdvanced/index.vue'),
         },
+        {
+          path: '/:pathMatch(.*)*',
+          name: 'not-found',
+          redirect: '/',
+        },
       ],
     },
   ],
   scrollBehavior(_to, _from, savedPosition) {
     if (savedPosition) {
       return savedPosition
-    } else {
-      return { top: 0 }
     }
+    return { top: 0 }
   },
+})
+
+router.afterEach((to) => {
+  const tool = getToolByPath(to.path)
+  const appTitle = i18n.global.t('home.title')
+  if (tool) {
+    recordRecentTool(tool.key)
+    const titleKey = `${tool.i18nKey}.title`
+    const toolTitle = i18n.global.te(titleKey) ? i18n.global.t(titleKey) : tool.label
+    if (typeof document !== 'undefined') {
+      document.title = `${toolTitle} - ${appTitle}`
+    }
+  } else if (typeof document !== 'undefined') {
+    document.title = `${appTitle} - ${i18n.global.t('home.slogan')}`
+  }
 })
 
 export default router

@@ -1099,11 +1099,22 @@ function parseCrlDistributionPointsBlock(
           }
         }
       } else if (part.idBlock.tagNumber === 1) {
-        // reasons [1] ReasonFlags BIT STRING
+        // reasons [1] ReasonFlags BIT STRING (IMPLICIT tag [1] over BIT STRING)
         const raw = getValueHexBytes(part);
-        const bitBytes = raw.length > 1 ? raw.subarray(1) : raw;
+        let unusedBits = 0;
+        let bitBytes: Uint8Array;
+        if (part instanceof asn1js.BitString) {
+          unusedBits = part.valueBlock.unusedBits || 0;
+          bitBytes = raw;
+        } else if (raw.length >= 1) {
+          unusedBits = raw[0] <= 7 ? raw[0] : 0;
+          bitBytes = raw.subarray(1);
+        } else {
+          bitBytes = new Uint8Array(0);
+        }
+        const totalBits = Math.max(0, bitBytes.length * 8 - unusedBits);
         const activeReasons: string[] = [];
-        for (let i = 0; i < Math.min(reasonNames.length, bitBytes.length * 8); i++) {
+        for (let i = 0; i < Math.min(reasonNames.length, totalBits); i++) {
           if ((bitBytes[Math.floor(i / 8)] & (0x80 >> (i % 8))) !== 0) {
             activeReasons.push(reasonNames[i]);
           }
@@ -1690,6 +1701,14 @@ function extractCertificateInfoFromDerBytes(
   if (parsed.offset === -1 || parsed.result.error) {
     throw new Error('无效的 ASN.1 DER 证书结构');
   }
+  if (parsed.offset < derBytes.byteLength) {
+    const trailing = derBytes.subarray(parsed.offset);
+    const onlyWhitespace = trailing.every((b) => b === 0x09 || b === 0x0a || b === 0x0d || b === 0x20);
+    if (!onlyWhitespace) {
+      throw new Error('无效的证书 DER 数据：末尾存在多余非空白字节');
+    }
+  }
+  const certDerBytes = derBytes.subarray(0, parsed.offset);
 
   const rootChildren = getChildren(parsed.result);
   if (rootChildren.length < 3 || !(rootChildren[0] instanceof asn1js.Sequence)) {
@@ -1801,10 +1820,10 @@ function extractCertificateInfoFromDerBytes(
 
   const signatureBlock = rootChildren[2];
   const signatureHex = signatureBlock ? formatHexBytes(getValueHexBytes(signatureBlock)) : undefined;
-  const fingerprints = calculateFingerprintsFromBytes(derBytes);
-  const base64Body = bytesToBase64(derBytes).match(/.{1,64}/g)?.join('\n') || '';
+  const fingerprints = calculateFingerprintsFromBytes(certDerBytes);
+  const base64Body = bytesToBase64(certDerBytes).match(/.{1,64}/g)?.join('\n') || '';
   const pem = `-----BEGIN CERTIFICATE-----\n${base64Body}\n-----END CERTIFICATE-----`;
-  const derHex = bytesToHexCompact(derBytes);
+  const derHex = bytesToHexCompact(certDerBytes);
 
   return {
     version: `V${version + 1}`,
@@ -1843,6 +1862,12 @@ export async function parseCertificateFromFile(
   file: File,
   industry: IndustryType = 'standard'
 ): Promise<CertificateInfo> {
+  if (file.size === 0) {
+    throw new Error('证书文件为空');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('证书文件超过 5 MB 大小限制');
+  }
   const arrayBuffer = await file.arrayBuffer();
   const bytes = new Uint8Array(arrayBuffer);
 
