@@ -91,15 +91,17 @@ function saveReport() { if (report.value) downloadBlob(new Blob([JSON.stringify(
 </script>
 
 <template>
-  <section class="max-w-6xl mx-auto space-y-6 min-w-0">
-    <header class="space-y-3">
-      <h1 class="text-2xl font-semibold tracking-tight">{{ tr('PDF 本地验签', 'Local PDF verification') }}</h1>
-      <p class="text-sm text-muted-foreground">{{ tr('检查数字签名、文档摘要、证书和签名覆盖范围。', 'Inspect digital signatures, document digests, certificates and signed byte ranges.') }}</p>
-      <p class="inline-flex items-center gap-2 text-sm text-primary"><ShieldCheck class="w-4 h-4 shrink-0" />{{ tr('浏览器本地处理，PDF 不上传，不连接证书服务', 'Processed locally; no PDF uploads or certificate-service requests') }}</p>
+  <section class="w-full lg:h-[calc(100vh-5.75rem)] flex flex-col gap-3 min-h-0 min-w-0">
+    <header class="flex-none flex flex-wrap items-baseline justify-between gap-2">
+      <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 class="text-xl font-semibold tracking-tight">{{ tr('PDF 本地验签', 'Local PDF verification') }}</h1>
+        <p class="text-xs sm:text-sm text-muted-foreground">{{ tr('检查数字签名、文档摘要、证书和签名覆盖范围。', 'Inspect digital signatures, document digests, certificates and signed byte ranges.') }}</p>
+      </div>
+      <p class="inline-flex items-center gap-1.5 text-xs sm:text-sm text-primary shrink-0"><ShieldCheck class="w-4 h-4 shrink-0" />{{ tr('浏览器本地处理，PDF 不上传，不连接证书服务', 'Processed locally; no PDF uploads or certificate-service requests') }}</p>
     </header>
-    <div class="grid xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6 items-start">
-      <form class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" @submit.prevent="verify">
-        <fieldset :key="inputEpoch" :disabled="busy" class="space-y-5 min-w-0">
+    <div class="flex-1 min-h-0 grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 items-stretch">
+      <form class="rounded-lg border bg-card p-4 md:p-5 space-y-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin" @submit.prevent="verify">
+        <fieldset :key="inputEpoch" :disabled="busy" class="space-y-4 min-w-0">
           <div class="space-y-2">
             <span class="block text-sm font-medium">{{ tr('PDF 文件（最多 20 MiB）', 'PDF file (up to 20 MiB)') }}</span>
             <label
@@ -138,12 +140,16 @@ function saveReport() { if (report.value) downloadBlob(new Blob([JSON.stringify(
         <div class="flex flex-wrap gap-2"><BaseButton :disabled="!file || busy"><FileCheck class="w-4 h-4 mr-1" />{{ busy ? tr('本地验签中…', 'Verifying locally…') : tr('验证 PDF', 'Verify PDF') }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="clear">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ translated(error) }}</p>
         <p class="text-xs leading-relaxed text-muted-foreground">{{ tr('证书仅在本地解析和检查有效期；不查询外部信任或吊销状态，不验证 TSA 信任锚、吊销证据和长期有效性。', 'Certificates are parsed and checked for validity dates locally. External trust, revocation, TSA anchors and long-term validation are not checked.') }}</p>
-        <RouterLink to="/tools/offline-revocation" class="inline-block text-xs text-primary underline">{{ tr('OCSP / CRL 离线工具', 'Offline OCSP / CRL tools') }}</RouterLink>
-        <RouterLink to="/tools/certificate-chain" class="block text-xs text-primary underline">{{ tr('使用指定根证书单独验证离线证书链', 'Validate a chain separately using explicit trust anchors') }}</RouterLink>
+        <div class="flex flex-wrap gap-x-4 gap-y-1">
+          <RouterLink to="/tools/offline-revocation" class="inline-block text-xs text-primary underline">{{ tr('OCSP / CRL 离线工具', 'Offline OCSP / CRL tools') }}</RouterLink>
+          <RouterLink to="/tools/certificate-chain" class="inline-block text-xs text-primary underline">{{ tr('使用指定根证书单独验证离线证书链', 'Validate a chain separately using explicit trust anchors') }}</RouterLink>
+        </div>
       </form>
-      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" aria-live="polite">
-        <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-lg font-semibold">{{ tr('验签结果', 'Verification result') }}</h2><BaseButton v-if="report" size="sm" variant="outline" @click="saveReport"><Download class="w-4 h-4 mr-1" />{{ tr('下载报告', 'Download report') }}</BaseButton></div>
-        <p v-if="!report" class="text-sm text-muted-foreground">{{ tr('选择 PDF 后运行。每个签名将分别显示数学验签、摘要和覆盖范围。', 'Choose a PDF and run verification. Each signature reports its cryptographic checks and byte coverage.') }}</p>
+      <section class="rounded-lg border bg-card p-4 md:p-5 flex flex-col gap-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin" aria-live="polite">
+        <div class="flex flex-wrap items-center justify-between gap-2 flex-none"><h2 class="text-base font-semibold">{{ tr('验签结果', 'Verification result') }}</h2><BaseButton v-if="report" size="sm" variant="outline" @click="saveReport"><Download class="w-4 h-4 mr-1" />{{ tr('下载报告', 'Download report') }}</BaseButton></div>
+        <div v-if="!report" class="flex-1 min-h-[180px] flex items-center justify-center rounded-lg border border-dashed p-6 text-center">
+          <p class="text-sm text-muted-foreground max-w-md">{{ tr('选择 PDF 后运行。每个签名将分别显示数学验签、摘要和覆盖范围。', 'Choose a PDF and run verification. Each signature reports its cryptographic checks and byte coverage.') }}</p>
+        </div>
         <template v-else>
           <p role="status" class="font-medium break-words" :class="statusClass(report.status)">{{ translated(report.message) }}</p>
           <ul v-if="report.warnings.length" class="text-sm space-y-2 text-muted-foreground"><li v-for="(warning,index) in report.warnings" :key="index">{{ translated(warning) }}</li></ul>

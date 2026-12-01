@@ -56,10 +56,13 @@ async function copyOid(oid: string) {
 </script>
 
 <template>
-  <BaseCard class="p-4 md:p-6 space-y-5 min-w-0">
-    <h1 class="text-2xl font-bold">{{ t('tools.oidExplorer.title') }}</h1>
+  <BaseCard class="w-full lg:h-[calc(100vh-5.75rem)] p-4 md:p-5 flex flex-col gap-3.5 min-h-0 min-w-0">
+    <div class="flex flex-wrap items-baseline justify-between gap-2 flex-none">
+      <h1 class="text-xl font-bold leading-tight">{{ t('tools.oidExplorer.title') }}</h1>
+      <p class="text-xs sm:text-sm text-muted-foreground">{{ t('localTools.local') }} · {{ matches.length }} / {{ oidEntries.length }}</p>
+    </div>
 
-    <div class="flex flex-wrap gap-3 items-center">
+    <div class="flex flex-wrap gap-3 items-center flex-none">
       <div class="relative flex-1 min-w-48">
         <input
           v-model="query"
@@ -92,18 +95,16 @@ async function copyOid(oid: string) {
       </BaseButton>
     </div>
 
-    <p class="text-sm text-muted-foreground">{{ t('localTools.local') }} · {{ matches.length }} / {{ oidEntries.length }}</p>
-
-    <p v-if="parent" class="text-sm rounded border p-3 bg-muted/30">
+    <p v-if="parent" class="text-sm rounded border px-3 py-2 bg-muted/30 flex-none">
       {{ t('localTools.oidMissing') }} {{ t('localTools.oidParent') }}:
       <button type="button" class="text-primary underline font-medium" @click="query = parent.oid">
         {{ parent.oid }} · {{ parent.name }}
       </button>
     </p>
 
-    <div class="overflow-x-auto">
+    <div class="flex-1 overflow-auto min-h-0 border rounded-lg scrollbar-thin">
       <table class="w-full text-left text-sm">
-        <thead>
+        <thead class="sticky top-0 bg-card z-10 shadow-sm">
           <tr class="border-b">
             <th class="p-3 whitespace-nowrap">{{ tr('对象标识符 (OID)', 'OID') }}</th>
             <th class="p-3 whitespace-nowrap">{{ tr('标准名称', 'Name') }}</th>
@@ -112,7 +113,7 @@ async function copyOid(oid: string) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in matches" :key="item.oid" class="border-b hover:bg-muted/30 transition-colors">
+          <tr v-for="item in matches" :key="item.oid" class="border-b last:border-b-0 hover:bg-muted/30 transition-colors">
             <td class="p-3 font-mono whitespace-nowrap">
               <div class="inline-flex items-center gap-1.5">
                 <span class="select-all">{{ item.oid }}</span>
@@ -138,8 +139,7 @@ async function copyOid(oid: string) {
           </tr>
         </tbody>
       </table>
+      <p v-if="!matches.length" class="p-6 text-center text-sm text-muted-foreground">{{ t('localTools.empty') }}</p>
     </div>
-
-    <p v-if="!matches.length" class="text-sm text-muted-foreground">{{ t('localTools.empty') }}</p>
   </BaseCard>
 </template>

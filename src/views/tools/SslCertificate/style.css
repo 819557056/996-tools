@@ -1,4 +1,4 @@
-.ssl-workspace { --ssl-blue: hsl(var(--primary)); --ssl-ink: hsl(var(--foreground)); --ssl-muted: hsl(var(--muted-foreground)); --ssl-line: hsl(var(--border)); --ssl-green: #237a62; color: var(--ssl-ink); font-size: 13px; line-height: 1.65; scroll-margin-top: 20px; max-width: 1280px; margin: 0 auto; }
+.ssl-workspace { --ssl-blue: hsl(var(--primary)); --ssl-ink: hsl(var(--foreground)); --ssl-muted: hsl(var(--muted-foreground)); --ssl-line: hsl(var(--border)); --ssl-green: #237a62; color: var(--ssl-ink); font-size: 13px; line-height: 1.65; scroll-margin-top: 20px; width: 100%; }
 .ssl-workspace button, .ssl-workspace input, .ssl-workspace select, .ssl-workspace textarea { font: inherit; }
 .ssl-workspace button { cursor: pointer; }
 .ssl-workspace button:disabled { opacity: .55; cursor: wait; }
@@ -19,7 +19,7 @@
 .ssl-step.complete { color: var(--ssl-green); }
 .ssl-step.complete .ssl-step-number { color: var(--ssl-green); background: hsl(var(--muted)); border-color: hsl(var(--border)); }
 .ssl-step-line { flex: 1; min-width: 12px; height: 1px; margin-left: 9px; background: hsl(var(--muted)); }
-.ssl-layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 22px; align-items: start; }
+.ssl-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; align-items: start; }
 .ssl-main-panel { min-width: 0; background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 9px; overflow: hidden; }
 .ssl-form-section { padding: 25px 28px; border-bottom: 1px solid var(--ssl-line); }
 .ssl-first-section { padding-top: 26px; }
@@ -299,7 +299,7 @@
 .ssl-verification-details ul { display: grid; gap: 7px; padding: 0; margin: 0; color: hsl(var(--foreground)); list-style: none; font-size: 12px; }
 .ssl-verification-details li .lucide { margin-right: 4px; }
 @media (min-width: 1550px) {
-  .ssl-layout { grid-template-columns: minmax(0, 1fr) 350px; gap: 26px; }
+  .ssl-layout { grid-template-columns: minmax(0, 1fr) 380px; gap: 26px; }
   .ssl-form-section { padding: 26px 32px; }
   .ssl-scenario { padding: 17px; }
   .ssl-scenario small { font-size: 12px; }

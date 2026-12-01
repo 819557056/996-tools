@@ -1,203 +1,213 @@
 <template>
-  <div class="max-w-6xl mx-auto space-y-6">
-    <!-- 输入区域 -->
-    <BaseCard class="p-6">
-      <div class="flex justify-between items-start gap-4 mb-4">
-        <div>
-          <h2 class="text-xl font-semibold flex items-center gap-2">
-            <FileText class="h-5 w-5" />
-            证书输入
-          </h2>
-          <p class="text-sm text-muted-foreground mt-1">
-            支持 PEM、Base64、HEX 格式，或直接拖放 / 上传文件 (.crt, .cer, .pem, .der)
-          </p>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <BaseButton
-            variant="outline"
-            size="sm"
-            type="button"
-            @click="loadSampleCert"
-          >
-            <Sparkles class="mr-2 h-4 w-4" />
-            加载示例证书
-          </BaseButton>
-          <BaseButton
-            variant="outline"
-            size="sm"
-            type="button"
-            @click="clearAll"
-            :disabled="!input && !certificateInfo"
-          >
-            <X class="mr-2 h-4 w-4" />
-            清空
-          </BaseButton>
-        </div>
-      </div>
-
-      <!-- 输入控件 -->
-      <div class="space-y-4">
-        <!-- 模式切换与行业模板 -->
-        <div class="flex flex-wrap gap-4 sm:gap-6 text-sm items-center">
-          <label class="flex items-center cursor-pointer">
-            <input v-model="inputMode" type="radio" value="text" class="mr-2" />
-            <span>文本输入</span>
-          </label>
-          <label class="flex items-center cursor-pointer">
-            <input v-model="inputMode" type="radio" value="file" class="mr-2" />
-            <span>文件上传</span>
-          </label>
-
-          <div class="ml-auto flex items-center gap-2">
-            <span class="text-muted-foreground">行业模板:</span>
-            <select
-              v-model="selectedIndustry"
-              class="bg-background border border-border rounded px-2.5 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+  <div class="w-full lg:h-[calc(100vh-5.75rem)] grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+    <!-- 左侧：输入区域 -->
+    <BaseCard class="lg:col-span-4 p-4 flex flex-col gap-3.5 overflow-y-auto min-h-0 scrollbar-thin">
+      <div class="space-y-2 flex-none">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h1 class="text-lg font-bold flex items-center gap-2">
+            <FileText class="h-5 w-5 text-primary shrink-0" />
+            证书查看器
+          </h1>
+          <div class="flex flex-wrap gap-1.5">
+            <BaseButton
+              variant="outline"
+              size="sm"
+              type="button"
+              @click="loadSampleCert"
             >
-              <option v-for="opt in industryOptions" :key="opt.value" :value="opt.value">
-                {{ opt.label }}
-              </option>
-            </select>
-          </div>
-        </div>
-
-        <!-- 文本输入 -->
-        <div v-if="inputMode === 'text'" class="space-y-4">
-          <div
-            class="relative border-2 border-dashed rounded-lg transition-colors"
-            :class="isDragging ? 'border-primary bg-primary/5' : 'border-border'"
-            @dragover.prevent="handleDragOver"
-            @dragleave.prevent="handleDragLeave"
-            @drop.prevent="handleDrop"
-          >
-            <BaseTextarea
-              v-model="input"
-              placeholder="在此粘贴 PEM / Base64 / HEX 证书内容，或直接拖放证书文件..."
-              :rows="showInput || !certificateInfo ? 6 : 2"
-              class="border-0 font-mono text-xs resize-y"
-              @focus="showInput = true"
-            />
-          </div>
-          <div class="flex justify-end">
-            <BaseButton @click="parseCert" :disabled="!input.trim()">
-              <RefreshCw class="mr-2 h-4 w-4" />
-              解析证书
+              <Sparkles class="mr-1.5 h-3.5 w-3.5" />
+              加载示例证书
+            </BaseButton>
+            <BaseButton
+              variant="outline"
+              size="sm"
+              type="button"
+              @click="clearAll"
+              :disabled="!input && !certificateInfo"
+            >
+              <X class="mr-1 h-3.5 w-3.5" />
+              清空
             </BaseButton>
           </div>
         </div>
+        <p class="text-xs text-muted-foreground">
+          支持 PEM、Base64、HEX 格式，或直接拖放 / 上传文件 (.crt, .cer, .pem, .der)
+        </p>
+      </div>
 
-        <!-- 文件上传 -->
-        <div v-else class="space-y-4">
-          <div
-            class="border-2 border-dashed rounded-lg p-8 text-center transition-colors cursor-pointer hover:border-primary/50"
-            :class="isDragging ? 'border-primary bg-primary/5' : 'border-border'"
-            @dragover.prevent="handleDragOver"
-            @dragleave.prevent="handleDragLeave"
-            @drop.prevent="handleDrop"
-            @click="triggerFileInput"
+      <!-- 模式切换与行业模板 -->
+      <div class="flex flex-wrap gap-3 text-xs sm:text-sm items-center justify-between py-1.5 px-2.5 rounded-md bg-muted/40 border border-border/60 flex-none">
+        <div class="flex items-center gap-3.5">
+          <label class="flex items-center cursor-pointer">
+            <input v-model="inputMode" type="radio" value="text" class="mr-1.5 accent-primary" />
+            <span>文本输入</span>
+          </label>
+          <label class="flex items-center cursor-pointer">
+            <input v-model="inputMode" type="radio" value="file" class="mr-1.5 accent-primary" />
+            <span>文件上传</span>
+          </label>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs text-muted-foreground">行业模板:</span>
+          <select
+            v-model="selectedIndustry"
+            class="bg-background border border-border rounded px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
           >
-            <Upload class="mx-auto h-10 w-10 text-muted-foreground mb-3" />
-            <div class="text-sm font-medium">点击或拖放证书文件到此处</div>
-            <div class="text-xs text-muted-foreground mt-1">支持 .crt / .cer / .pem / .der（最大 5 MB）</div>
-            <div
-              v-if="fileName"
-              class="text-sm text-primary mt-3 font-mono bg-primary/10 inline-block px-2.5 py-1 rounded"
-            >
-              {{ fileName }}
-            </div>
-          </div>
-          <input
-            ref="fileInputRef"
-            type="file"
-            accept=".crt,.cer,.pem,.der"
-            class="hidden"
-            @change="onFileChange"
+            <option v-for="opt in industryOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 文本输入 -->
+      <div v-if="inputMode === 'text'" class="flex-1 flex flex-col gap-3 min-h-[200px]">
+        <div
+          class="relative flex-1 flex flex-col min-h-[180px] border-2 border-dashed rounded-lg transition-colors"
+          :class="isDragging ? 'border-primary bg-primary/5' : 'border-border'"
+          @dragover.prevent="handleDragOver"
+          @dragleave.prevent="handleDragLeave"
+          @drop.prevent="handleDrop"
+        >
+          <BaseTextarea
+            v-model="input"
+            placeholder="在此粘贴 PEM / Base64 / HEX 证书内容，或直接拖放证书文件..."
+            :rows="8"
+            class="flex-1 min-h-[180px] border-0 font-mono text-xs resize-y"
+            @focus="showInput = true"
           />
         </div>
+        <BaseButton class="w-full flex-none" @click="parseCert" :disabled="!input.trim()">
+          <RefreshCw class="mr-2 h-4 w-4" />
+          解析证书
+        </BaseButton>
+      </div>
+
+      <!-- 文件上传 -->
+      <div v-else class="flex-1 flex flex-col min-h-[200px]">
+        <div
+          class="flex-1 min-h-[180px] flex flex-col items-center justify-center border-2 border-dashed rounded-lg p-6 text-center transition-colors cursor-pointer hover:border-primary/50"
+          :class="isDragging ? 'border-primary bg-primary/5' : 'border-border'"
+          @dragover.prevent="handleDragOver"
+          @dragleave.prevent="handleDragLeave"
+          @drop.prevent="handleDrop"
+          @click="triggerFileInput"
+        >
+          <Upload class="mx-auto h-9 w-9 text-muted-foreground mb-2.5" />
+          <div class="text-sm font-medium">点击或拖放证书文件到此处</div>
+          <div class="text-xs text-muted-foreground mt-1">支持 .crt / .cer / .pem / .der（最大 5 MB）</div>
+          <div
+            v-if="fileName"
+            class="text-xs text-primary mt-3 font-mono bg-primary/10 inline-block px-2.5 py-1 rounded break-all"
+          >
+            {{ fileName }}
+          </div>
+        </div>
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept=".crt,.cer,.pem,.der"
+          class="hidden"
+          @change="onFileChange"
+        />
       </div>
 
       <!-- 错误信息 -->
       <div
         v-if="errorMessage"
-        class="mt-4 p-3 bg-destructive/10 border border-destructive/20 rounded text-sm flex items-center gap-2 text-destructive"
+        role="alert"
+        class="flex-none p-3 bg-destructive/10 border border-destructive/20 rounded text-sm flex items-center gap-2 text-destructive break-all"
       >
         <AlertCircle class="h-4 w-4 flex-shrink-0" />
         <span>{{ errorMessage }}</span>
       </div>
     </BaseCard>
 
-    <!-- 证书展示区域 -->
-    <div v-if="certificateInfo" class="grid grid-cols-1 gap-6">
-      <!-- 顶部状态栏 -->
-      <BaseCard class="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 bg-card">
-        <div class="flex items-center gap-4 min-w-0">
-          <div
-            class="p-3 rounded-full shrink-0"
-            :class="
-              isValidCert
-                ? 'bg-green-100 dark:bg-green-900/30'
-                : 'bg-red-100 dark:bg-red-900/30'
-            "
-          >
-            <CheckCircle v-if="isValidCert" class="h-7 w-7 text-green-600 dark:text-green-400" />
-            <AlertCircle v-else class="h-7 w-7 text-red-600 dark:text-red-400" />
+    <!-- 右侧：证书展示区域 -->
+    <BaseCard class="lg:col-span-8 p-4 flex flex-col gap-3 overflow-y-auto min-h-0 scrollbar-thin">
+      <div
+        v-if="!certificateInfo"
+        class="flex-1 flex flex-col items-center justify-center text-center text-muted-foreground border border-dashed rounded-lg p-8 min-h-[320px]"
+      >
+        <FileText class="h-10 w-10 mb-3 opacity-45" />
+        <p class="text-sm font-medium text-foreground/80">等待解析证书</p>
+        <p class="text-xs mt-1 max-w-md">
+          在左侧粘贴或拖放 X.509 / 国密 SM2 证书，或点击「加载示例证书」查看颁发者、有效期、OID 扩展、ASN.1 树结构与指纹详情。
+        </p>
+      </div>
+
+      <template v-else>
+        <!-- 顶部状态栏 -->
+        <div class="p-3.5 rounded-lg border bg-muted/20 flex flex-wrap items-center justify-between gap-3 flex-none">
+          <div class="flex items-center gap-3 min-w-0">
+            <div
+              class="p-2.5 rounded-full shrink-0"
+              :class="
+                isValidCert
+                  ? 'bg-green-100 dark:bg-green-900/30'
+                  : 'bg-red-100 dark:bg-red-900/30'
+              "
+            >
+              <CheckCircle v-if="isValidCert" class="h-6 w-6 text-green-600 dark:text-green-400" />
+              <AlertCircle v-else class="h-6 w-6 text-red-600 dark:text-red-400" />
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-base font-bold truncate">
+                {{ certificateInfo.subject.CN || certificateInfo.subject.O || '未知证书' }}
+              </h2>
+              <div class="flex flex-wrap items-center gap-1.5 text-xs mt-1">
+                <button
+                  type="button"
+                  class="px-2 py-0.5 rounded bg-muted font-mono text-muted-foreground hover:text-foreground transition-colors"
+                  title="点击复制序列号"
+                  @click="copyText(certificateInfo.serialNumber, '序列号')"
+                >
+                  SN: {{ certificateInfo.serialNumber }}
+                </button>
+                <span class="px-2 py-0.5 rounded bg-muted/70 text-muted-foreground font-medium">
+                  {{ certificateInfo.version }}
+                </span>
+                <span class="px-2 py-0.5 rounded bg-muted/70 text-muted-foreground font-medium">
+                  {{ certificateInfo.publicKey.algorithm }} · {{ certificateInfo.publicKey.size }}
+                </span>
+                <span
+                  v-if="isSM2"
+                  class="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium"
+                >
+                  国密 SM2
+                </span>
+              </div>
+            </div>
           </div>
-          <div class="min-w-0">
-            <h1 class="text-lg font-bold truncate">
-              {{ certificateInfo.subject.CN || certificateInfo.subject.O || '未知证书' }}
-            </h1>
-            <div class="flex flex-wrap items-center gap-2 text-xs mt-1.5">
-              <button
-                type="button"
-                class="px-2 py-0.5 rounded bg-muted font-mono text-muted-foreground hover:text-foreground transition-colors"
-                title="点击复制序列号"
-                @click="copyText(certificateInfo.serialNumber, '序列号')"
-              >
-                SN: {{ certificateInfo.serialNumber }}
-              </button>
-              <span class="px-2 py-0.5 rounded bg-muted/70 text-muted-foreground font-medium">
-                {{ certificateInfo.version }}
+          <div class="text-left sm:text-right text-sm shrink-0">
+            <div
+              :class="
+                isValidCert
+                  ? 'text-green-600 dark:text-green-400'
+                  : 'text-red-600 dark:text-red-400'
+              "
+              class="font-semibold"
+            >
+              {{
+                validityStatus === 'valid'
+                  ? '证书有效'
+                  : validityStatus === 'not-yet-valid'
+                    ? '尚未生效'
+                    : '证书已过期'
+              }}
+              <span v-if="validityHint" class="text-xs font-normal ml-1 opacity-85">
+                ({{ validityHint }})
               </span>
-              <span class="px-2 py-0.5 rounded bg-muted/70 text-muted-foreground font-medium">
-                {{ certificateInfo.publicKey.algorithm }} · {{ certificateInfo.publicKey.size }}
-              </span>
-              <span
-                v-if="isSM2"
-                class="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-medium"
-              >
-                国密 SM2
-              </span>
+            </div>
+            <div class="text-muted-foreground text-xs mt-0.5">
+              {{ formatDate(certificateInfo.validTo) }} 到期
             </div>
           </div>
         </div>
-        <div class="text-left sm:text-right text-sm shrink-0">
-          <div
-            :class="
-              isValidCert
-                ? 'text-green-600 dark:text-green-400'
-                : 'text-red-600 dark:text-red-400'
-            "
-            class="font-semibold"
-          >
-            {{
-              validityStatus === 'valid'
-                ? '证书有效'
-                : validityStatus === 'not-yet-valid'
-                  ? '尚未生效'
-                  : '证书已过期'
-            }}
-            <span v-if="validityHint" class="text-xs font-normal ml-1 opacity-85">
-              ({{ validityHint }})
-            </span>
-          </div>
-          <div class="text-muted-foreground text-xs mt-1">
-            {{ formatDate(certificateInfo.validTo) }} 到期
-          </div>
-        </div>
-      </BaseCard>
 
-      <!-- 主要内容 Tabs -->
-      <div class="bg-card rounded-xl border shadow-sm overflow-hidden flex flex-col min-h-[680px] lg:h-[760px]">
+        <!-- 主要内容 Tabs -->
+        <div class="bg-background rounded-lg border overflow-hidden flex flex-col flex-1 min-h-[540px] lg:min-h-0">
         <!-- Tab Headers -->
         <div class="flex border-b bg-muted/30 shrink-0">
           <button
@@ -430,7 +440,7 @@
             </div>
 
             <!-- 上半区：字段列表 -->
-            <div class="flex-1 min-h-[200px] overflow-y-auto">
+            <div class="flex-1 min-h-[150px] overflow-y-auto scrollbar-thin">
               <table class="w-full text-sm text-left border-collapse table-fixed">
                 <thead class="bg-muted/60 text-xs uppercase text-muted-foreground sticky top-0 z-10 backdrop-blur-sm border-b">
                   <tr>
@@ -484,7 +494,7 @@
             </div>
 
             <!-- 下半区：富详情展示面板 -->
-            <div class="h-[320px] shrink-0 bg-muted/10 flex flex-col border-t-2 border-border">
+            <div class="h-[240px] xl:h-[280px] shrink-0 bg-muted/10 flex flex-col border-t-2 border-border">
               <!-- 详情头 -->
               <div class="px-4 py-2.5 border-b bg-muted/25 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div class="min-w-0 flex-1">
@@ -662,17 +672,18 @@
           </div>
 
           <!-- 原始数据 -->
-          <div v-else-if="activeTab === 'raw'" class="p-6 overflow-y-auto flex-1 space-y-6">
+          <div v-else-if="activeTab === 'raw'" class="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 scrollbar-thin">
             <EncodedOutput
               :value="certificateInfo.raw.der"
               label="证书原始数据"
               kind="certificate"
-              :rows="14"
+              :rows="12"
             />
           </div>
         </div>
       </div>
-    </div>
+      </template>
+    </BaseCard>
   </div>
 </template>
 

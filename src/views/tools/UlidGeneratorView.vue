@@ -1,14 +1,15 @@
 <template>
-  <div class="max-w-4xl">
-    <BaseCard class="p-6">
-      <div class="mb-6">
-        <h1 class="text-2xl font-bold mb-2">{{ t('tools.ulid.title') }}</h1>
-        <p class="text-sm text-muted-foreground">
-          {{ t('tools.ulid.description') }}
-        </p>
-      </div>
+  <div class="w-full lg:h-[calc(100vh-5.75rem)] grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+    <!-- Left Column: Configuration & About -->
+    <div class="lg:col-span-5 flex flex-col gap-4 overflow-y-auto min-h-0 scrollbar-thin">
+      <BaseCard class="p-5 space-y-4">
+        <div>
+          <h1 class="text-xl font-bold mb-1">{{ t('tools.ulid.title') }}</h1>
+          <p class="text-xs text-muted-foreground">
+            {{ t('tools.ulid.description') }}
+          </p>
+        </div>
 
-      <div class="space-y-6">
         <!-- Quantity Selection -->
         <div class="space-y-2">
           <BaseLabel>{{ t('tools.ulid.quantity') }}: {{ quantity }}</BaseLabel>
@@ -21,46 +22,12 @@
         <BaseButton @click="generateUlids" class="w-full">
           <RefreshCw class="mr-2 h-4 w-4" /> {{ t('tools.ulid.generate') }}
         </BaseButton>
+      </BaseCard>
 
-        <!-- Generated ULIDs -->
-        <div class="space-y-2">
-          <div class="flex justify-between items-center">
-            <h3 class="font-medium">
-              {{ tr('生成的 ULID：', 'Generated ULIDs:') }}
-            </h3>
-            <BaseButton
-              v-if="generatedUlids.length > 1"
-              variant="outline"
-              size="sm"
-              @click="copyAllUlids"
-            >
-              <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ tr('复制全部', 'Copy All') }}
-            </BaseButton>
-          </div>
-          <div class="space-y-2">
-            <div
-              v-for="(item, index) in generatedUlids"
-              :key="index"
-              class="flex items-center gap-2"
-            >
-              <BaseInput :model-value="item" readonly class="font-mono" />
-              <BaseButton
-                variant="outline"
-                size="icon"
-                @click="handleCopy(item)"
-                :title="t('common.copy')"
-              >
-                <Clipboard class="h-4 w-4" />
-              </BaseButton>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer Info -->
-      <div class="mt-6 pt-6 border-t text-xs text-muted-foreground space-y-2">
-        <p>
-          <strong>{{ tr('关于 ULID：', 'About ULID:') }}</strong>
+      <!-- Compact About ULID Notes -->
+      <BaseCard class="p-4 text-xs text-muted-foreground space-y-1.5">
+        <p class="font-medium text-foreground">
+          {{ tr('关于 ULID', 'About ULID') }}
         </p>
         <p>
           {{
@@ -70,10 +37,10 @@
             )
           }}
         </p>
-        <p>
-          <strong>{{ tr('核心特性：', 'Key Features:') }}</strong>
+        <p class="font-medium text-foreground pt-1">
+          {{ tr('核心特性：', 'Key Features:') }}
         </p>
-        <ul class="list-disc list-inside space-y-1 ml-2">
+        <ul class="list-disc list-inside space-y-1 ml-1">
           <li>{{ tr('128 位二进制结构，与 UUID 兼容', '128-bit compatibility with UUID') }}</li>
           <li>{{ tr('前 48 位为毫秒级时间戳，天然支持按字典序排序', '48-bit millisecond timestamp prefix for lexicographical sorting') }}</li>
           <li>{{ tr('每毫秒支持 1.21e+24 个唯一标识', '1.21e+24 unique ULIDs per millisecond') }}</li>
@@ -81,6 +48,55 @@
           <li>{{ tr('无特殊符号，URL 安全', 'URL-safe with no special characters') }}</li>
           <li>{{ tr('单调递增生成（同一毫秒内批量生成严格保序）', 'Monotonic sort order (strictly increasing within the same millisecond)') }}</li>
         </ul>
+      </BaseCard>
+    </div>
+
+    <!-- Right Column: Generated Output -->
+    <BaseCard class="lg:col-span-7 p-5 flex flex-col gap-3 min-h-0 overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 flex-none pb-2 border-b">
+        <div class="flex items-center gap-2">
+          <h2 class="font-semibold text-sm">
+            {{ tr('生成的 ULID', 'Generated ULIDs') }}
+          </h2>
+          <span class="px-2 py-0.5 text-xs font-mono rounded-full bg-muted text-muted-foreground">
+            {{ generatedUlids.length }}
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <BaseButton variant="outline" size="sm" @click="generateUlids">
+            <RefreshCw class="h-3.5 w-3.5 mr-1" /> {{ tr('重新生成', 'Regenerate') }}
+          </BaseButton>
+          <BaseButton
+            variant="outline"
+            size="sm"
+            :disabled="generatedUlids.length === 0"
+            @click="copyAllUlids"
+          >
+            <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ tr('复制全部', 'Copy All') }}
+          </BaseButton>
+        </div>
+      </div>
+
+      <div
+        v-if="generatedUlids.length > 0"
+        class="flex-1 overflow-y-auto min-h-0 space-y-2 pr-1 scrollbar-thin"
+      >
+        <div
+          v-for="(item, index) in generatedUlids"
+          :key="index"
+          class="flex items-center justify-between gap-2 px-3 py-2 rounded-md border bg-muted/30 hover:bg-muted/50 transition-colors"
+        >
+          <span class="font-mono text-sm break-all select-all">{{ item }}</span>
+          <BaseButton
+            variant="ghost"
+            size="icon"
+            class="h-8 w-8 shrink-0"
+            @click="handleCopy(item)"
+            :title="t('common.copy')"
+          >
+            <Clipboard class="h-4 w-4" />
+          </BaseButton>
+        </div>
       </div>
     </BaseCard>
   </div>
@@ -93,7 +109,6 @@ import { monotonicFactory } from 'ulid'
 import { RefreshCw, Clipboard } from 'lucide-vue-next'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseLabel from '@/components/ui/BaseLabel.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import { useToast } from '@/composables/useToast'

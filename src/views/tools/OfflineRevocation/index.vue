@@ -278,16 +278,20 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
 </script>
 
 <template>
-  <section class="max-w-6xl mx-auto space-y-6 min-w-0" @dragenter="onWorkspaceDragOver" @dragover="onWorkspaceDragOver" @drop="onWorkspaceDrop">
-    <header class="space-y-3">
-      <h1 class="text-2xl font-semibold">{{ signatureOnly ? t('tools.crlVerify.title') : tr('离线 OCSP / CRL', 'Offline OCSP / CRL') }}</h1>
-      <p class="text-sm text-muted-foreground">{{ signatureOnly ? t('tools.crlVerify.description') : tr('制作 OCSP 请求，按请求签发测试响应，或校验已有响应与 CRL。所有材料由你提供。', 'Create OCSP requests, sign test responses, or verify imported responses and CRLs using your own materials.') }}</p>
-      <p class="flex items-center gap-2 text-sm text-primary"><ShieldCheck class="w-4 h-4" />{{ signatureOnly ? tr('文件仅在浏览器本地处理', 'Files are processed locally in your browser') : tr('纯前端处理，不连接 OCSP、CRL 或 AIA 服务', 'Local browser processing; no OCSP, CRL or AIA service connections') }}</p>
-      <p v-if="!crlMode" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">{{ tr('生成的 OCSP 响应仅用于离线测试，good / revoked / unknown 由你指定，不代表真实在线吊销状态。签名有效也不等于系统信任或实时有效。', 'Generated OCSP responses are offline test materials. You choose good / revoked / unknown; these are not live revocation results. A valid signature does not establish system trust or current status.') }}</p>
+  <section class="w-full lg:h-[calc(100vh-5.75rem)] flex flex-col gap-3 min-h-0 min-w-0" @dragenter="onWorkspaceDragOver" @dragover="onWorkspaceDragOver" @drop="onWorkspaceDrop">
+    <header class="flex-none space-y-1.5">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 class="text-xl font-semibold leading-tight">{{ signatureOnly ? t('tools.crlVerify.title') : tr('离线 OCSP / CRL', 'Offline OCSP / CRL') }}</h1>
+          <p class="text-xs sm:text-sm text-muted-foreground">{{ signatureOnly ? t('tools.crlVerify.description') : tr('制作 OCSP 请求，按请求签发测试响应，或校验已有响应与 CRL。所有材料由你提供。', 'Create OCSP requests, sign test responses, or verify imported responses and CRLs using your own materials.') }}</p>
+        </div>
+        <p class="inline-flex items-center gap-1.5 text-xs sm:text-sm text-primary shrink-0"><ShieldCheck class="w-4 h-4 shrink-0" />{{ signatureOnly ? tr('文件仅在浏览器本地处理', 'Files are processed locally in your browser') : tr('纯前端处理，不连接 OCSP、CRL 或 AIA 服务', 'Local browser processing; no OCSP, CRL or AIA service connections') }}</p>
+      </div>
+      <p v-if="!crlMode" class="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-1.5 text-xs">{{ tr('生成的 OCSP 响应仅用于离线测试，good / revoked / unknown 由你指定，不代表真实在线吊销状态。签名有效也不等于系统信任或实时有效。', 'Generated OCSP responses are offline test materials. You choose good / revoked / unknown; these are not live revocation results. A valid signature does not establish system trust or current status.') }}</p>
     </header>
-    <div class="grid gap-6 items-start" :class="crlMode ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'xl:grid-cols-2'">
-      <form class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" @submit.prevent="execute">
-        <fieldset :key="epoch" :disabled="busy" class="space-y-5 min-w-0">
+    <div class="flex-1 min-h-0 grid gap-4 items-stretch" :class="crlMode ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'lg:grid-cols-2'">
+      <form class="rounded-lg border bg-card p-4 md:p-5 space-y-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin" @submit.prevent="execute">
+        <fieldset :key="epoch" :disabled="busy" class="space-y-4 min-w-0">
           <label v-if="!signatureOnly" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span><select v-model="form.mode" :aria-label="tr('操作', 'Operation')" class="tool-input"><option v-for="mode in modes" :key="mode[0]" :value="mode[0]">{{ tr(mode[1], mode[2]) }}</option></select></label>
           <template v-if="crlMode">
             <PkiMaterialInput
@@ -343,13 +347,13 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
         </div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
-      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0 transition-colors"
+      <section class="rounded-lg border bg-card p-4 md:p-5 flex flex-col gap-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin transition-colors"
         :class="crlMode && panelDragging ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : ''"
         aria-live="polite"
         @dragenter="onPanelDragOver" @dragover="onPanelDragOver" @dragleave="onPanelDragLeave" @drop="onPanelDrop">
-        <h2 class="text-lg font-semibold">{{ tr('离线处理结果', 'Offline result') }}</h2>
+        <h2 class="text-base font-semibold flex-none">{{ tr('离线处理结果', 'Offline result') }}</h2>
         <div v-if="!result && crlMode" data-crl-result-dropzone
-          class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-10 text-center transition-colors"
+          class="flex-1 min-h-[200px] flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-10 text-center transition-colors"
           :class="panelDragging ? 'border-primary bg-primary/10' : 'border-muted-foreground/30 bg-muted/15 hover:border-primary/50 hover:bg-muted/30'"
           @click="crlInput?.openPicker()">
           <Upload aria-hidden="true" class="pointer-events-none size-8 transition-colors" :class="panelDragging ? 'text-primary' : 'text-muted-foreground'" />
@@ -360,7 +364,9 @@ const records = computed(() => (result.value?.details.responses ?? result.value?
             {{ tr('支持点击选择，或直接拖入超大 CRL（最高 100 MB，.crl / .der / .pem）与签发者 CA 证书（.cer / .crt / .pem）', 'Click to browse, or drop large CRLs (up to 100 MB, .crl / .der / .pem) and issuer CA certificate (.cer / .crt / .pem) files here') }}
           </p>
         </div>
-        <p v-else-if="!result" class="text-sm text-muted-foreground">{{ tr('填写材料后运行。生成结果支持 Hex / Base64、头尾、换行与 DER 下载。', 'Enter materials and run. Generated results support Hex / Base64, headers, wrapping and DER downloads.') }}</p>
+        <div v-else-if="!result" class="flex-1 min-h-[180px] flex items-center justify-center rounded-lg border border-dashed p-6 text-center">
+          <p class="text-sm text-muted-foreground max-w-md">{{ tr('填写材料后运行。生成结果支持 Hex / Base64、头尾、换行与 DER 下载。', 'Enter materials and run. Generated results support Hex / Base64, headers, wrapping and DER downloads.') }}</p>
+        </div>
         <template v-else>
           <CrlInspectionTable v-if="result.crlInspection" :report="result.crlInspection" :certificate-error="String(result.details.certificateError || '') || undefined" />
           <p v-if="result.valid !== undefined" role="status" class="font-medium" :class="result.valid ? 'text-green-700 dark:text-green-400' : 'text-destructive'">

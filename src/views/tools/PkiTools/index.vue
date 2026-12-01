@@ -216,15 +216,17 @@ async function chooseEncoded(event: Event) {
 </script>
 
 <template>
-  <section class="max-w-6xl mx-auto space-y-6 min-w-0" :key="mode" @dragenter="onWorkspaceDragOver" @dragover="onWorkspaceDragOver" @drop="onWorkspaceDrop">
-    <header class="space-y-3">
-      <h1 class="text-2xl font-semibold tracking-tight">{{ tr(tool.title, tool.en) }}</h1>
-      <p class="text-sm text-muted-foreground">{{ tr(tool.description, tool.enDescription) }}</p>
-      <p class="inline-flex items-center gap-2 text-sm text-primary"><ShieldCheck class="w-4 h-4 shrink-0" />{{ tr('浏览器本地处理，材料不上传服务器', 'Processed in your browser; materials are not uploaded') }}</p>
+  <section class="w-full lg:h-[calc(100vh-5.75rem)] flex flex-col gap-3 min-h-0 min-w-0" :key="mode" @dragenter="onWorkspaceDragOver" @dragover="onWorkspaceDragOver" @drop="onWorkspaceDrop">
+    <header class="flex-none flex flex-wrap items-baseline justify-between gap-2">
+      <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 class="text-xl font-semibold tracking-tight">{{ tr(tool.title, tool.en) }}</h1>
+        <p class="text-xs sm:text-sm text-muted-foreground">{{ tr(tool.description, tool.enDescription) }}</p>
+      </div>
+      <p class="inline-flex items-center gap-1.5 text-xs sm:text-sm text-primary shrink-0"><ShieldCheck class="w-4 h-4 shrink-0" />{{ tr('浏览器本地处理，材料不上传服务器', 'Processed in your browser; materials are not uploaded') }}</p>
     </header>
-    <div class="grid gap-6 items-start" :class="mode === 'csr-parse' ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'">
-      <form class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0" @submit.prevent="execute">
-        <fieldset :key="inputEpoch" :disabled="busy" class="space-y-5 min-w-0">
+    <div class="flex-1 min-h-0 grid gap-4 items-stretch" :class="mode === 'csr-parse' ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'">
+      <form class="rounded-lg border bg-card p-4 md:p-5 space-y-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin" @submit.prevent="execute">
+        <fieldset :key="inputEpoch" :disabled="busy" class="space-y-4 min-w-0">
           <label v-if="cipherMode || mode === 'certificate-verify'" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span>
             <select v-model="form.action" :aria-label="tr('操作', 'Operation')" class="tool-input">
               <template v-if="cipherMode"><option value="create">{{ tr('加密 / 制作信封', 'Encrypt / create envelope') }}</option><option value="open">{{ tr('解密 / 解开信封', 'Decrypt / open envelope') }}</option></template>
@@ -285,13 +287,13 @@ async function chooseEncoded(event: Event) {
         <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingMaterials || (mode === 'csr-parse' && !form.csr.trim())">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
-      <section class="rounded-lg border bg-card p-4 md:p-6 space-y-5 min-w-0 transition-colors"
+      <section class="rounded-lg border bg-card p-4 md:p-5 flex flex-col gap-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin transition-colors"
         :class="chainMode && panelDragging ? 'border-primary bg-primary/5 ring-2 ring-primary/30' : ''"
         aria-live="polite"
         @dragenter="onPanelDragOver" @dragover="onPanelDragOver" @dragleave="onPanelDragLeave" @drop="onPanelDrop">
-        <h2 class="text-lg font-semibold">{{ tr('处理结果', 'Result') }}</h2>
+        <h2 class="text-base font-semibold flex-none">{{ tr('处理结果', 'Result') }}</h2>
         <div v-if="!result && chainMode" data-chain-result-dropzone
-          class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-10 text-center transition-colors"
+          class="flex-1 min-h-[200px] flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-10 text-center transition-colors"
           :class="panelDragging ? 'border-primary bg-primary/10' : 'border-muted-foreground/30 bg-muted/15 hover:border-primary/50 hover:bg-muted/30'"
           @click="certInput?.openPicker()">
           <Upload aria-hidden="true" class="pointer-events-none size-8 transition-colors" :class="panelDragging ? 'text-primary' : 'text-muted-foreground'" />
@@ -302,7 +304,9 @@ async function chooseEncoded(event: Event) {
             {{ tr('支持一次拖入多张证书（.cer / .crt / .pem / .der）或完整证书链 PEM 文件', 'Supports dropping multiple certificate files (.cer / .crt / .pem / .der) or a full-chain PEM bundle at once') }}
           </p>
         </div>
-        <p v-else-if="!result" class="text-sm text-muted-foreground">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
+        <div v-else-if="!result" class="flex-1 min-h-[180px] flex items-center justify-center rounded-lg border border-dashed p-6 text-center">
+          <p class="text-sm text-muted-foreground max-w-md">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
+        </div>
         <template v-else>
           <p v-if="result.status !== undefined" role="status" class="font-medium" :class="result.status ? 'text-green-700 dark:text-green-400' : 'text-destructive'">{{ result.status ? tr('验证通过（仅限下列检查范围）', 'Verification passed (within the scope below)') : tr('验证未通过', 'Verification failed') }}</p>
           <p v-if="mode === 'self-signed-certificate'" class="text-sm text-muted-foreground">{{ tr('自签证书不会自动获得操作系统或浏览器信任。', 'Self-signed certificates are not automatically trusted by operating systems or browsers.') }}</p>

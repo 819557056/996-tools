@@ -1,19 +1,19 @@
 <template>
-  <div class="w-full">
-    <BaseCard class="p-6">
+  <div class="w-full lg:h-[calc(100vh-5.75rem)] flex flex-col gap-3 min-h-0">
+    <BaseCard class="flex-1 min-h-0 p-4 md:p-5 flex flex-col gap-3.5 overflow-y-auto scrollbar-thin">
       <!-- 标题区域 -->
-      <div class="mb-6">
-        <h1 class="text-2xl font-bold mb-2">{{ t('tools.certificate-encoding-converter.title') }}</h1>
-        <p class="text-sm text-muted-foreground">
+      <div class="flex flex-wrap items-baseline justify-between gap-2 flex-none">
+        <h1 class="text-xl font-bold">{{ t('tools.certificate-encoding-converter.title') }}</h1>
+        <p class="text-xs sm:text-sm text-muted-foreground">
           {{ t('tools.certificate-encoding-converter.description') }}
         </p>
       </div>
 
       <!-- 主要内容区域 - 使用三栏布局 -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-5">
         <!-- 左侧：输入区域 -->
-        <div class="space-y-3">
-          <div class="flex justify-between items-center gap-2">
+        <div class="flex flex-col gap-2 min-h-0">
+          <div class="flex justify-between items-center gap-2 flex-none">
             <BaseLabel>{{ t('tools.certificate-encoding-converter.input') }}</BaseLabel>
             <div class="flex items-center gap-2">
               <span
@@ -38,14 +38,14 @@
 
           <!-- 文件拖拽区 -->
           <div
-            class="relative border-2 border-dashed rounded-lg transition-colors"
+            class="relative flex-1 flex flex-col min-h-[220px] border-2 border-dashed rounded-lg transition-colors"
             :class="isDragging ? 'border-primary bg-primary/5' : 'border-border'"
             @dragover="handleDragOver"
             @dragleave="handleDragLeave"
             @drop="handleDrop"
           >
-            <div v-if="!input" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-muted-foreground z-10 p-4">
-              <svg class="w-12 h-12 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div v-if="!input" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-muted-foreground z-10 p-4 text-center">
+              <svg class="w-10 h-10 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
               <p class="text-sm font-medium">{{ t('tools.certificate-encoding-converter.dropHint') }}</p>
@@ -54,12 +54,12 @@
             <BaseTextarea
               v-model="input"
               :placeholder="t('tools.certificate-encoding-converter.inputPlaceholder')"
-              :rows="20"
-              class="relative z-20 font-mono text-xs"
+              :rows="14"
+              class="relative z-20 flex-1 min-h-[220px] font-mono text-xs"
             />
           </div>
 
-          <div v-if="inputFileName" class="flex items-center gap-2 p-2 rounded-md bg-muted text-sm">
+          <div v-if="inputFileName" class="flex-none flex items-center gap-2 p-2 rounded-md bg-muted text-xs">
             <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
             </svg>
@@ -68,29 +68,29 @@
         </div>
 
         <!-- 中间：转换选项 -->
-        <div class="space-y-4">
+        <div class="flex flex-col gap-2.5 overflow-y-auto min-h-0 scrollbar-thin">
           <div>
-            <BaseLabel class="mb-3 block">{{ t('tools.certificate-encoding-converter.targetFormat') }}</BaseLabel>
+            <BaseLabel class="mb-2 block">{{ t('tools.certificate-encoding-converter.targetFormat') }}</BaseLabel>
 
-            <div class="space-y-2">
+            <div class="grid grid-cols-2 lg:grid-cols-1 gap-2">
               <label
                 v-for="format in targetFormats"
                 :key="format ?? 'auto'"
-                class="flex items-center justify-between p-4 rounded-lg border cursor-pointer transition-all hover:shadow-md"
+                class="flex items-center justify-between px-3.5 py-2.5 rounded-lg border cursor-pointer transition-all hover:shadow-sm"
                 :class="targetFormat === format ? 'border-primary bg-primary/5 shadow-sm' : 'border-border hover:border-primary/50'"
               >
-                <div class="flex items-center space-x-3">
+                <div class="flex items-center space-x-2.5">
                   <input
                     type="radio"
                     :value="format"
                     v-model="targetFormat"
                     class="w-4 h-4 accent-primary"
                   />
-                  <span class="text-base font-medium">{{ format }}</span>
+                  <span class="text-sm font-medium">{{ format }}</span>
                 </div>
                 <span
                   v-if="targetFormat === format"
-                  class="text-xs px-2 py-1 rounded bg-primary/10 text-primary"
+                  class="text-[11px] px-2 py-0.5 rounded bg-primary/10 text-primary"
                 >
                   {{ t('tools.certificate-encoding-converter.selected') }}
                 </span>
@@ -99,8 +99,8 @@
           </div>
 
           <!-- 转换信息提示 -->
-          <div v-if="conversionInfo" class="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
-            <div class="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
+          <div v-if="conversionInfo" class="px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
+            <div class="flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300">
               <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -125,20 +125,20 @@
           </BaseButton>
 
           <!-- 分隔线 -->
-          <div class="flex items-center my-4">
+          <div class="flex items-center my-1">
             <div class="flex-1 border-t border-border"></div>
             <span class="px-3 text-xs text-muted-foreground">{{ t('tools.certificate-encoding-converter.downloadSection') }}</span>
             <div class="flex-1 border-t border-border"></div>
           </div>
 
           <!-- 文件扩展名选择 -->
-          <div class="space-y-2">
-            <BaseLabel class="text-sm">{{ t('tools.certificate-encoding-converter.fileExtension') }}</BaseLabel>
+          <div class="space-y-1.5">
+            <BaseLabel class="text-xs">{{ t('tools.certificate-encoding-converter.fileExtension') }}</BaseLabel>
             <div class="flex gap-2">
               <label
                 v-for="ext in ['crt', 'cer', 'der']"
                 :key="ext"
-                class="flex-1 flex items-center justify-center px-3 py-2 rounded-md border cursor-pointer transition-colors text-sm"
+                class="flex-1 flex items-center justify-center px-3 py-1.5 rounded-md border cursor-pointer transition-colors text-xs sm:text-sm"
                 :class="fileExtension === ext ? 'border-primary bg-primary/5 text-primary' : 'border-border hover:bg-accent'"
               >
                 <input
@@ -152,46 +152,48 @@
             </div>
           </div>
 
-          <BaseButton
-            @click="downloadOutput"
-            :disabled="!output"
-            variant="outline"
-            class="w-full"
-          >
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-            </svg>
-            {{ t('tools.certificate-encoding-converter.downloadOutput') }}
-          </BaseButton>
+          <div class="grid grid-cols-2 gap-2">
+            <BaseButton
+              @click="downloadOutput"
+              :disabled="!output"
+              variant="outline"
+              class="w-full"
+            >
+              <svg class="w-4 h-4 mr-1.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              <span class="truncate">{{ t('tools.certificate-encoding-converter.downloadOutput') }}</span>
+            </BaseButton>
 
-          <BaseButton
-            @click="clearAll"
-            :disabled="!input && !output"
-            variant="outline"
-            class="w-full"
-          >
-            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-            </svg>
-            {{ t('tools.certificate-encoding-converter.clearAll') }}
-          </BaseButton>
+            <BaseButton
+              @click="clearAll"
+              :disabled="!input && !output"
+              variant="outline"
+              class="w-full"
+            >
+              <svg class="w-4 h-4 mr-1.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+              <span class="truncate">{{ t('tools.certificate-encoding-converter.clearAll') }}</span>
+            </BaseButton>
+          </div>
 
-          <div v-if="errorMessage" role="alert" class="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800">
+          <div v-if="errorMessage" role="alert" class="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800">
             <div class="flex items-start gap-2">
-              <svg class="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg class="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              <div class="text-sm">
+              <div class="text-xs">
                 <p class="font-semibold text-red-600 dark:text-red-400">{{ t('tools.certificate-encoding-converter.error') }}</p>
-                <p class="text-red-600 dark:text-red-400 mt-1 break-all">{{ errorMessage }}</p>
+                <p class="text-red-600 dark:text-red-400 mt-0.5 break-all">{{ errorMessage }}</p>
               </div>
             </div>
           </div>
         </div>
 
         <!-- 右侧：输出区域 -->
-        <div class="space-y-3">
-          <div class="flex justify-between items-center gap-2">
+        <div class="flex flex-col gap-2 min-h-0">
+          <div class="flex justify-between items-center gap-2 flex-none">
             <BaseLabel>{{ t('tools.certificate-encoding-converter.output') }}</BaseLabel>
             <div class="flex items-center gap-2">
               <span
@@ -215,19 +217,20 @@
           <BaseTextarea
             v-model="output"
             :placeholder="t('tools.certificate-encoding-converter.outputPlaceholder')"
-            :rows="20"
+            :rows="14"
             readonly
-            class="font-mono text-xs"
+            class="flex-1 min-h-[220px] font-mono text-xs"
           />
         </div>
       </div>
+    </BaseCard>
 
-      <!-- 底部说明 -->
-      <div class="mt-8 pt-6 border-t text-sm text-muted-foreground space-y-4">
-        <div>
-          <h3 class="font-semibold text-foreground mb-2">{{ t('tools.certificate-encoding-converter.about.title') }}</h3>
-        </div>
-
+    <!-- 底部折叠说明 -->
+    <details class="flex-none rounded-lg border bg-card px-4 py-2.5 text-sm text-muted-foreground">
+      <summary class="cursor-pointer font-medium text-foreground select-none">
+        {{ t('tools.certificate-encoding-converter.about.title') }}
+      </summary>
+      <div class="mt-3 pt-3 border-t grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-48 overflow-y-auto text-xs scrollbar-thin">
         <div>
           <strong class="text-foreground">{{ t('tools.certificate-encoding-converter.about.pemTitle') }}</strong>
           <p class="mt-1">{{ t('tools.certificate-encoding-converter.about.pemDescription') }}</p>
@@ -248,9 +251,9 @@
           <p class="mt-1">{{ t('tools.certificate-encoding-converter.about.hexDescription') }}</p>
         </div>
 
-        <div>
+        <div class="md:col-span-2">
           <strong class="text-foreground">{{ t('tools.certificate-encoding-converter.about.usage') }}</strong>
-          <ul class="mt-1 ml-5 list-disc space-y-1">
+          <ul class="mt-1 ml-5 list-disc space-y-0.5">
             <li>{{ t('tools.certificate-encoding-converter.about.usageItem1') }}</li>
             <li>{{ t('tools.certificate-encoding-converter.about.usageItem2') }}</li>
             <li>{{ t('tools.certificate-encoding-converter.about.usageItem3') }}</li>
@@ -258,7 +261,7 @@
           </ul>
         </div>
       </div>
-    </BaseCard>
+    </details>
   </div>
 </template>
 

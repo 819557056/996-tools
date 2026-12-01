@@ -1,14 +1,15 @@
 <template>
-  <div class="max-w-4xl">
-    <BaseCard class="p-6">
-      <div class="mb-6">
-        <h1 class="text-2xl font-bold mb-2">{{ t('tools.nanoid.title') }}</h1>
-        <p class="text-sm text-muted-foreground">
-          {{ t('tools.nanoid.description') }}
-        </p>
-      </div>
+  <div class="w-full lg:h-[calc(100vh-5.75rem)] grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+    <!-- Left Column: Configuration & About -->
+    <div class="lg:col-span-5 flex flex-col gap-4 overflow-y-auto min-h-0 scrollbar-thin">
+      <BaseCard class="p-5 space-y-4">
+        <div>
+          <h1 class="text-xl font-bold mb-1">{{ t('tools.nanoid.title') }}</h1>
+          <p class="text-xs text-muted-foreground">
+            {{ t('tools.nanoid.description') }}
+          </p>
+        </div>
 
-      <div class="space-y-6">
         <!-- Length Selection -->
         <div class="space-y-2">
           <div class="flex justify-between items-center">
@@ -90,44 +91,11 @@
         >
           <RefreshCw class="mr-2 h-4 w-4" /> {{ t('tools.nanoid.generate') }}
         </BaseButton>
+      </BaseCard>
 
-        <!-- Generated IDs -->
-        <div v-if="generatedIds.length > 0" class="space-y-2">
-          <div class="flex justify-between items-center">
-            <h3 class="font-medium">
-              {{ tr('生成的 ID：', 'Generated IDs:') }}
-            </h3>
-            <BaseButton
-              v-if="generatedIds.length > 1"
-              variant="outline"
-              size="sm"
-              @click="copyAllIds"
-            >
-              <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ tr('复制全部', 'Copy All') }}
-            </BaseButton>
-          </div>
-          <div class="space-y-2">
-            <div
-              v-for="(id, index) in generatedIds"
-              :key="index"
-              class="flex items-center gap-2"
-            >
-              <BaseInput :model-value="id" readonly class="font-mono" />
-              <BaseButton
-                variant="outline"
-                size="icon"
-                @click="handleCopy(id)"
-                :title="t('common.copy')"
-              >
-                <Clipboard class="h-4 w-4" />
-              </BaseButton>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer Info -->
-      <div class="mt-6 pt-6 border-t text-xs text-muted-foreground space-y-2">
+      <!-- Compact About Nano ID Notes -->
+      <BaseCard class="p-4 text-xs text-muted-foreground space-y-1.5">
+        <p class="font-medium text-foreground">{{ tr('关于 Nano ID', 'About Nano ID') }}</p>
         <p>
           {{
             tr(
@@ -144,6 +112,67 @@
             )
           }}
         </p>
+      </BaseCard>
+    </div>
+
+    <!-- Right Column: Generated Output -->
+    <BaseCard class="lg:col-span-7 p-5 flex flex-col gap-3 min-h-0 overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 flex-none pb-2 border-b">
+        <div class="flex items-center gap-2">
+          <h2 class="font-semibold text-sm">
+            {{ tr('生成的 ID', 'Generated IDs') }}
+          </h2>
+          <span class="px-2 py-0.5 text-xs font-mono rounded-full bg-muted text-muted-foreground">
+            {{ generatedIds.length }}
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <BaseButton
+            variant="outline"
+            size="sm"
+            :disabled="!!alphabetValidationError"
+            @click="generateIds"
+          >
+            <RefreshCw class="h-3.5 w-3.5 mr-1" /> {{ tr('重新生成', 'Regenerate') }}
+          </BaseButton>
+          <BaseButton
+            variant="outline"
+            size="sm"
+            :disabled="generatedIds.length === 0"
+            @click="copyAllIds"
+          >
+            <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ tr('复制全部', 'Copy All') }}
+          </BaseButton>
+        </div>
+      </div>
+
+      <div
+        v-if="generatedIds.length > 0"
+        class="flex-1 overflow-y-auto min-h-0 space-y-2 pr-1 scrollbar-thin"
+      >
+        <div
+          v-for="(id, index) in generatedIds"
+          :key="index"
+          class="flex items-center justify-between gap-2 px-3 py-2 rounded-md border bg-muted/30 hover:bg-muted/50 transition-colors"
+        >
+          <span class="font-mono text-sm break-all select-all">{{ id }}</span>
+          <BaseButton
+            variant="ghost"
+            size="icon"
+            class="h-8 w-8 shrink-0"
+            @click="handleCopy(id)"
+            :title="t('common.copy')"
+          >
+            <Clipboard class="h-4 w-4" />
+          </BaseButton>
+        </div>
+      </div>
+
+      <div
+        v-else
+        class="flex-1 flex items-center justify-center text-sm text-muted-foreground py-12"
+      >
+        {{ tr('请输入有效的自定义字符集后生成 ID', 'Enter a valid custom alphabet to generate IDs') }}
       </div>
     </BaseCard>
   </div>

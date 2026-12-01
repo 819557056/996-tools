@@ -1,54 +1,54 @@
 <template>
-  <div class="max-w-4xl">
-    <BaseCard class="p-6">
-      <div class="mb-6">
-        <h1 class="text-2xl font-bold mb-2">{{ t('tools.password.title') }}</h1>
-        <p class="text-sm text-muted-foreground">
-          {{ t('tools.password.description') }}
-        </p>
-      </div>
+  <div class="w-full lg:h-[calc(100vh-5.75rem)] grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+    <!-- Left Column: Configuration & Security Tips -->
+    <div class="lg:col-span-5 flex flex-col gap-4 overflow-y-auto min-h-0 scrollbar-thin">
+      <BaseCard class="p-5 space-y-4">
+        <div>
+          <h1 class="text-xl font-bold mb-1">{{ t('tools.password.title') }}</h1>
+          <p class="text-xs text-muted-foreground">
+            {{ t('tools.password.description') }}
+          </p>
+        </div>
 
-      <div class="space-y-6">
-        <!-- Password Length & Quantity -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div class="md:col-span-2 space-y-2">
-            <div class="flex items-center justify-between">
-              <BaseLabel>{{ t('tools.password.length') }}: {{ length }}</BaseLabel>
-              <span class="text-xs text-muted-foreground">8 - 64</span>
-            </div>
-            <input
-              v-model.number="length"
-              type="range"
-              min="8"
-              max="64"
-              step="1"
-              class="w-full"
-            />
+        <!-- Password Length -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <BaseLabel>{{ t('tools.password.length') }}: {{ length }}</BaseLabel>
+            <span class="text-xs text-muted-foreground">8 - 64</span>
           </div>
+          <input
+            v-model.number="length"
+            type="range"
+            min="8"
+            max="64"
+            step="1"
+            class="w-full"
+          />
+        </div>
 
-          <div class="space-y-2">
-            <BaseLabel>{{ t('tools.password.quantity') }}</BaseLabel>
-            <div class="grid grid-cols-4 gap-1.5">
-              <button
-                v-for="q in quantityPresets"
-                :key="q"
-                type="button"
-                @click="quantity = q"
-                class="px-2.5 py-1.5 text-sm font-medium rounded-md border transition-colors"
-                :class="
-                  quantity === q
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-background text-foreground hover:bg-accent'
-                "
-              >
-                {{ q }}
-              </button>
-            </div>
+        <!-- Quantity Presets -->
+        <div class="space-y-2">
+          <BaseLabel>{{ t('tools.password.quantity') }}</BaseLabel>
+          <div class="grid grid-cols-4 gap-2">
+            <button
+              v-for="q in quantityPresets"
+              :key="q"
+              type="button"
+              @click="quantity = q"
+              class="px-2.5 py-1.5 text-sm font-medium rounded-md border transition-colors"
+              :class="
+                quantity === q
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background text-foreground hover:bg-accent'
+              "
+            >
+              {{ q }}
+            </button>
           </div>
         </div>
 
-        <!-- Options -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <!-- Character Options -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           <label class="flex items-center gap-2 cursor-pointer select-none">
             <input
               v-model="includeUppercase"
@@ -98,90 +98,108 @@
         <BaseButton @click="generatePasswords" class="w-full" :disabled="!hasEnabledCharset">
           <RefreshCw class="mr-2 h-4 w-4" /> {{ t('tools.password.generate') }}
         </BaseButton>
+      </BaseCard>
 
-        <!-- Generated Passwords -->
-        <div class="space-y-2">
-          <div class="flex justify-between items-center">
-            <h3 class="font-medium">
-              {{
-                quantity === 1
-                  ? tr('生成的密码：', 'Generated Password:')
-                  : tr(`生成的密码 (${passwords.length})：`, `Generated Passwords (${passwords.length}):`)
-              }}
-            </h3>
-            <div class="flex gap-2">
-              <BaseButton
-                variant="outline"
-                size="sm"
-                @click="handleCopyAll"
-                :disabled="passwords.length === 0"
-              >
-                <Clipboard class="h-3.5 w-3.5 mr-1" />
-                {{ quantity === 1 ? t('common.copy') : tr('复制全部', 'Copy All') }}
-              </BaseButton>
-            </div>
-          </div>
-
-          <!-- Single View -->
-          <div v-if="quantity === 1" class="flex items-center gap-2">
-            <BaseInput
-              :model-value="password"
-              readonly
-              class="font-mono text-lg"
-              :placeholder="tr('点击生成密码按钮', 'Click Generate to create a password')"
-            />
-          </div>
-
-          <!-- Batch View -->
-          <div
-            v-else
-            class="max-h-80 overflow-y-auto space-y-2 rounded-md border p-3 bg-muted/30"
-          >
-            <div
-              v-for="(pwd, idx) in passwords"
-              :key="idx"
-              class="flex items-center justify-between gap-2 px-3 py-2 rounded-md border bg-background"
-            >
-              <span class="font-mono text-sm break-all select-all">{{ pwd }}</span>
-              <BaseButton
-                variant="ghost"
-                size="sm"
-                class="shrink-0"
-                @click="handleCopySingle(pwd)"
-              >
-                <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ t('common.copy') }}
-              </BaseButton>
-            </div>
-          </div>
-        </div>
-
-        <!-- Password Strength -->
-        <div v-if="password" class="space-y-2">
-          <div class="flex justify-between items-center">
-            <BaseLabel>{{ tr('密码强度：', 'Password Strength:') }}</BaseLabel>
-            <span :class="['text-sm font-semibold', strengthTextColor]">
-              {{ strengthText }}
-            </span>
-          </div>
-          <div class="w-full bg-secondary rounded-full h-2 overflow-hidden">
-            <div
-              :class="['h-2 rounded-full transition-all', strengthBarColor]"
-              :style="{ width: strengthPercentage + '%' }"
-            ></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer Info -->
-      <div class="mt-6 pt-6 border-t text-xs text-muted-foreground space-y-2">
-        <p>
-          <strong>{{ tr('密码安全提示：', 'Password Security Tips:') }}</strong>
+      <!-- Compact Security Tips -->
+      <BaseCard class="p-4 text-xs text-muted-foreground space-y-1.5">
+        <p class="font-medium text-foreground">
+          {{ tr('密码安全提示', 'Password Security Tips') }}
         </p>
         <ul class="list-disc list-inside space-y-1">
           <li>{{ tr('使用密码学安全随机数生成器 (CSPRNG) 本地生成，不会上传任何数据', 'Generated locally using a cryptographically secure RNG (CSPRNG); nothing leaves your browser') }}</li>
           <li>{{ tr('建议使用至少 12 个字符并包含大小写字母、数字和符号', 'Use at least 12 characters combining uppercase, lowercase, numbers, and symbols') }}</li>
           <li>{{ tr('避免使用生日、姓名等个人信息，为每个账户使用唯一密码', 'Avoid personal details and use a unique password for every account') }}</li>
         </ul>
+      </BaseCard>
+    </div>
+
+    <!-- Right Column: Strength Meter & Generated Passwords -->
+    <BaseCard class="lg:col-span-7 p-5 flex flex-col gap-3 min-h-0 overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 flex-none pb-2 border-b">
+        <div class="flex items-center gap-2">
+          <h2 class="font-semibold text-sm">
+            {{
+              quantity === 1
+                ? tr('生成的密码', 'Generated Password')
+                : tr('生成的密码', 'Generated Passwords')
+            }}
+          </h2>
+          <span class="px-2 py-0.5 text-xs font-mono rounded-full bg-muted text-muted-foreground">
+            {{ passwords.length }}
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <BaseButton
+            variant="outline"
+            size="sm"
+            :disabled="!hasEnabledCharset"
+            @click="generatePasswords"
+          >
+            <RefreshCw class="h-3.5 w-3.5 mr-1" /> {{ tr('重新生成', 'Regenerate') }}
+          </BaseButton>
+          <BaseButton
+            variant="outline"
+            size="sm"
+            @click="handleCopyAll"
+            :disabled="passwords.length === 0"
+          >
+            <Clipboard class="h-3.5 w-3.5 mr-1" />
+            {{ quantity === 1 ? t('common.copy') : tr('复制全部', 'Copy All') }}
+          </BaseButton>
+        </div>
+      </div>
+
+      <!-- Password Strength Meter Bar -->
+      <div v-if="password" class="flex-none rounded-lg border bg-muted/20 p-3 space-y-2">
+        <div class="flex justify-between items-center text-xs">
+          <span class="text-muted-foreground font-medium">
+            {{ tr('密码强度：', 'Password Strength:') }}
+          </span>
+          <span :class="['font-semibold', strengthTextColor]">
+            {{ strengthText }}
+          </span>
+        </div>
+        <div class="w-full bg-secondary rounded-full h-2 overflow-hidden">
+          <div
+            :class="['h-2 rounded-full transition-all', strengthBarColor]"
+            :style="{ width: strengthPercentage + '%' }"
+          ></div>
+        </div>
+      </div>
+
+      <!-- Scrollable Results List -->
+      <div
+        v-if="passwords.length > 0"
+        class="flex-1 overflow-y-auto min-h-0 space-y-2 pr-1 scrollbar-thin"
+      >
+        <div
+          v-for="(pwd, idx) in passwords"
+          :key="idx"
+          class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-md border bg-muted/30 hover:bg-muted/50 transition-colors"
+        >
+          <span
+            class="font-mono break-all select-all"
+            :class="quantity === 1 ? 'text-base sm:text-lg font-medium' : 'text-sm'"
+          >
+            {{ pwd }}
+          </span>
+          <BaseButton
+            variant="ghost"
+            size="icon"
+            class="h-8 w-8 shrink-0"
+            @click="handleCopySingle(pwd)"
+            :title="t('common.copy')"
+          >
+            <Clipboard class="h-4 w-4" />
+          </BaseButton>
+        </div>
+      </div>
+
+      <div
+        v-else
+        class="flex-1 flex items-center justify-center text-sm text-muted-foreground py-12"
+      >
+        {{ tr('请至少选择一种字符类型以生成密码', 'Select at least one character type to generate passwords') }}
       </div>
     </BaseCard>
   </div>
@@ -193,7 +211,6 @@ import { useI18n } from 'vue-i18n'
 import { RefreshCw, Clipboard } from 'lucide-vue-next'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseLabel from '@/components/ui/BaseLabel.vue'
 import { useToast } from '@/composables/useToast'
 import { copyToClipboard } from '@/lib/utils'

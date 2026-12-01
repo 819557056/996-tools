@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Copy, Download } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useToast } from '@/composables/useToast'
+import { copyToClipboard } from '@/lib/utils'
 import { decodeMaterial, encodeSm2KeyDer, formatMaterial, materialLabel, type InputEncoding, type MaterialKind } from '@/utils/crypto/material-format'
 
 const props = withDefaults(defineProps<{
@@ -13,7 +14,7 @@ const props = withDefaults(defineProps<{
   sourceEncoding?: InputEncoding
   rows?: number
   collapsible?: boolean
-}>(), { kind: 'binary', sourceEncoding: 'hex', rows: 5, collapsible: false })
+}>(), { kind: 'binary', sourceEncoding: 'hex', rows: 4, collapsible: false })
 
 const { t } = useI18n()
 const toast = useToast()
@@ -44,7 +45,7 @@ const result = computed(() => {
 async function copy() {
   if (!result.value.text) return
   try {
-    await navigator.clipboard.writeText(result.value.text)
+    await copyToClipboard(result.value.text)
     toast.success(t('cryptoOutput.copied'))
   } catch {
     toast.error(t('cryptoOutput.copyFailed'))
@@ -64,52 +65,52 @@ function download() {
 </script>
 
 <template>
-  <component :is="collapsible ? 'details' : 'section'" class="min-w-0 space-y-3" :aria-label="label" data-encoded-output>
-    <summary v-if="collapsible" class="cursor-pointer text-sm font-medium text-primary py-1">
+  <component :is="collapsible ? 'details' : 'section'" class="min-w-0 space-y-2" :aria-label="label" data-encoded-output>
+    <summary v-if="collapsible" class="cursor-pointer text-xs font-medium text-primary py-0.5 select-none">
       {{ t('cryptoOutput.formatExport') }} · {{ label }}
     </summary>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-sm font-medium">{{ label }}</span>
       <div class="flex flex-wrap gap-1">
         <slot name="actions" />
-        <BaseButton size="sm" variant="ghost" :disabled="!result.text" @click="copy">
-          <Copy class="w-4 h-4 mr-1" />{{ t('cryptoOutput.copy') }}
+        <BaseButton size="xs" variant="ghost" :disabled="!result.text" @click="copy">
+          <Copy class="w-3.5 h-3.5 mr-1" />{{ t('cryptoOutput.copy') }}
         </BaseButton>
-        <BaseButton size="sm" variant="outline" :disabled="!result.text" @click="download">
-          <Download class="w-4 h-4 mr-1" />{{ t('cryptoOutput.download') }}
+        <BaseButton size="xs" variant="outline" :disabled="!result.text" @click="download">
+          <Download class="w-3.5 h-3.5 mr-1" />{{ t('cryptoOutput.download') }}
         </BaseButton>
       </div>
     </div>
-    <div class="flex flex-wrap items-end gap-3 rounded-md bg-muted/40 p-3 text-xs">
-      <label v-if="isKey" class="space-y-1">
-        <span class="block text-muted-foreground">{{ t('cryptoOutput.structure') }}</span>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs">
+      <label v-if="isKey" class="inline-flex items-center gap-1.5">
+        <span class="text-muted-foreground whitespace-nowrap">{{ t('cryptoOutput.structure') }}</span>
         <select v-model="structure" class="format-select">
           <option value="raw">{{ t('cryptoOutput.rawKey') }}</option>
           <option value="der">{{ kind === 'sm2-public' ? 'SPKI (DER)' : 'PKCS#8 (DER)' }}</option>
         </select>
       </label>
-      <label class="space-y-1">
-        <span class="block text-muted-foreground">{{ t('cryptoOutput.encoding') }}</span>
+      <label class="inline-flex items-center gap-1.5">
+        <span class="text-muted-foreground whitespace-nowrap">{{ t('cryptoOutput.encoding') }}</span>
         <select v-model="encoding" class="format-select">
           <option value="hex">Hex</option>
           <option value="base64">Base64</option>
         </select>
       </label>
-      <label class="space-y-1">
-        <span class="block text-muted-foreground">{{ t('cryptoOutput.wrapping') }}</span>
+      <label class="inline-flex items-center gap-1.5">
+        <span class="text-muted-foreground whitespace-nowrap">{{ t('cryptoOutput.wrapping') }}</span>
         <select v-model.number="lineLength" class="format-select">
           <option :value="0">{{ t('cryptoOutput.noWrap') }}</option>
           <option v-for="length in [32, 64, 76]" :key="length" :value="length">{{ t('cryptoOutput.columns', { count: length }) }}</option>
         </select>
       </label>
-      <label class="space-y-1">
-        <span class="block text-muted-foreground">{{ t('cryptoOutput.lineEnding') }}</span>
+      <label class="inline-flex items-center gap-1.5">
+        <span class="text-muted-foreground whitespace-nowrap">{{ t('cryptoOutput.lineEnding') }}</span>
         <select v-model="lineEnding" class="format-select"><option>LF</option><option>CRLF</option></select>
       </label>
-      <label v-if="encoding === 'base64'" class="flex items-center gap-2 min-h-8 cursor-pointer">
+      <label v-if="encoding === 'base64'" class="inline-flex items-center gap-1.5 cursor-pointer select-none">
         <input v-model="headers" type="checkbox" class="accent-primary" />{{ t('cryptoOutput.headers') }}
       </label>
-      <label v-else class="flex items-center gap-2 min-h-8 cursor-pointer">
+      <label v-else class="inline-flex items-center gap-1.5 cursor-pointer select-none">
         <input v-model="uppercase" type="checkbox" class="accent-primary" />{{ t('cryptoOutput.uppercase') }}
       </label>
     </div>
@@ -117,11 +118,11 @@ function download() {
       {{ t('cryptoOutput.customHeader', { label: labelText }) }}
     </p>
     <textarea :value="result.text" readonly :rows="rows" :aria-label="`${label} ${encoding}`" wrap="off" spellcheck="false"
-      class="w-full min-w-0 rounded-md border border-input bg-muted/30 px-3 py-2 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring overflow-x-auto" />
-    <p v-if="result.error" role="alert" class="text-sm text-red-600 dark:text-red-400 break-all">{{ t('cryptoOutput.invalid') }}: {{ result.error }}</p>
+      class="w-full min-w-0 rounded-md border border-input bg-muted/30 px-2.5 py-1.5 font-mono text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring overflow-x-auto scrollbar-thin" />
+    <p v-if="result.error" role="alert" class="text-xs text-red-600 dark:text-red-400 break-all">{{ t('cryptoOutput.invalid') }}: {{ result.error }}</p>
   </component>
 </template>
 
 <style scoped>
-.format-select { @apply block h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring; }
+.format-select { @apply block h-7 rounded border border-input bg-background px-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring; }
 </style>

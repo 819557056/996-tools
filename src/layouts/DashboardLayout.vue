@@ -154,7 +154,7 @@
 
       <!-- Content Area -->
       <main ref="mainRef" class="flex-1 overflow-auto bg-background scrollbar-thin">
-        <div class="py-4 px-3 sm:py-6 sm:px-6">
+        <div class="py-3 px-3 sm:py-3.5 sm:px-5">
           <RouterView />
         </div>
       </main>

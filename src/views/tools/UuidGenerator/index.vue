@@ -1,14 +1,15 @@
 <template>
-  <div class="max-w-4xl">
-    <BaseCard class="p-6">
-      <div class="mb-6">
-        <h1 class="text-2xl font-bold mb-2">{{ t('tools.uuid.title') }}</h1>
-        <p class="text-sm text-muted-foreground">
-          {{ t('tools.uuid.description') }}
-        </p>
-      </div>
+  <div class="w-full lg:h-[calc(100vh-5.75rem)] grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
+    <!-- Left Column: Configuration & About -->
+    <div class="lg:col-span-5 flex flex-col gap-4 overflow-y-auto min-h-0 scrollbar-thin">
+      <BaseCard class="p-5 space-y-4">
+        <div>
+          <h1 class="text-xl font-bold mb-1">{{ t('tools.uuid.title') }}</h1>
+          <p class="text-xs text-muted-foreground">
+            {{ t('tools.uuid.description') }}
+          </p>
+        </div>
 
-      <div class="space-y-6">
         <!-- UUID Version Selection -->
         <div class="space-y-2">
           <BaseLabel>{{ t('tools.uuid.version') }}</BaseLabel>
@@ -23,7 +24,7 @@
         </div>
 
         <!-- v5 Specific Options -->
-        <div v-if="version === 'v5'" class="space-y-4 border-t pt-4">
+        <div v-if="version === 'v5'" class="space-y-3 border-t pt-3">
           <div class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <BaseLabel>{{ tr('命名空间 UUID', 'Namespace UUID') }}</BaseLabel>
@@ -87,18 +88,18 @@
         </div>
 
         <!-- Quantity & Formatting Options -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+        <div class="space-y-3 border-t pt-3">
           <div v-if="version !== 'v5'" class="space-y-2">
             <BaseLabel>{{ t('tools.uuid.quantity') }}: {{ quantity }}</BaseLabel>
             <BaseSelect v-model.number="quantity">
               <option v-for="num in 20" :key="num" :value="num">{{ num }}</option>
             </BaseSelect>
           </div>
-          <div v-else class="text-xs text-muted-foreground py-2">
+          <div v-else class="text-xs text-muted-foreground">
             {{ tr('v5 确定性模式固定输出 1 条结果', 'v5 deterministic mode outputs 1 UUID') }}
           </div>
 
-          <div class="flex flex-wrap items-center gap-6 py-2">
+          <div class="flex flex-wrap items-center gap-6 pt-1">
             <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
               <input
                 v-model="uppercase"
@@ -123,44 +124,11 @@
         <BaseButton @click="generateUUIDs" class="w-full">
           <RefreshCw class="mr-2 h-4 w-4" /> {{ t('tools.uuid.generate') }}
         </BaseButton>
+      </BaseCard>
 
-        <!-- Generated UUIDs -->
-        <div v-if="generatedUUIDs.length > 0" class="space-y-2">
-          <div class="flex justify-between items-center">
-            <h3 class="font-medium">
-              {{ tr('生成的 UUID：', 'Generated UUIDs:') }}
-            </h3>
-            <BaseButton
-              v-if="generatedUUIDs.length > 1"
-              variant="outline"
-              size="sm"
-              @click="copyAllUUIDs"
-            >
-              <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ tr('复制全部', 'Copy All') }}
-            </BaseButton>
-          </div>
-          <div class="space-y-2">
-            <div
-              v-for="(uuid, index) in generatedUUIDs"
-              :key="index"
-              class="flex items-center gap-2"
-            >
-              <BaseInput :model-value="uuid" readonly class="font-mono" />
-              <BaseButton
-                variant="outline"
-                size="icon"
-                @click="copyToClipboard(uuid)"
-                :title="t('common.copy')"
-              >
-                <Clipboard class="h-4 w-4" />
-              </BaseButton>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer Info -->
-      <div class="mt-6 pt-6 border-t text-xs text-muted-foreground space-y-2">
+      <!-- Compact About Notes -->
+      <BaseCard class="p-4 text-xs text-muted-foreground space-y-1.5">
+        <p class="font-medium text-foreground">{{ tr('关于 UUID', 'About UUID') }}</p>
         <p>
           {{
             tr(
@@ -172,6 +140,62 @@
         <p>
           {{ tr('当前输出格式：', 'Current format: ') }}{{ formatDescription }}
         </p>
+      </BaseCard>
+    </div>
+
+    <!-- Right Column: Generated Output -->
+    <BaseCard class="lg:col-span-7 p-5 flex flex-col gap-3 min-h-0 overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 flex-none pb-2 border-b">
+        <div class="flex items-center gap-2">
+          <h2 class="font-semibold text-sm">
+            {{ tr('生成的 UUID', 'Generated UUIDs') }}
+          </h2>
+          <span class="px-2 py-0.5 text-xs font-mono rounded-full bg-muted text-muted-foreground">
+            {{ generatedUUIDs.length }}
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <BaseButton variant="outline" size="sm" @click="generateUUIDs">
+            <RefreshCw class="h-3.5 w-3.5 mr-1" /> {{ tr('重新生成', 'Regenerate') }}
+          </BaseButton>
+          <BaseButton
+            variant="outline"
+            size="sm"
+            :disabled="generatedUUIDs.length === 0"
+            @click="copyAllUUIDs"
+          >
+            <Clipboard class="h-3.5 w-3.5 mr-1" /> {{ tr('复制全部', 'Copy All') }}
+          </BaseButton>
+        </div>
+      </div>
+
+      <div
+        v-if="generatedUUIDs.length > 0"
+        class="flex-1 overflow-y-auto min-h-0 space-y-2 pr-1 scrollbar-thin"
+      >
+        <div
+          v-for="(uuid, index) in generatedUUIDs"
+          :key="index"
+          class="flex items-center justify-between gap-2 px-3 py-2 rounded-md border bg-muted/30 hover:bg-muted/50 transition-colors"
+        >
+          <span class="font-mono text-sm break-all select-all">{{ uuid }}</span>
+          <BaseButton
+            variant="ghost"
+            size="icon"
+            class="h-8 w-8 shrink-0"
+            @click="copyToClipboard(uuid)"
+            :title="t('common.copy')"
+          >
+            <Clipboard class="h-4 w-4" />
+          </BaseButton>
+        </div>
+      </div>
+
+      <div
+        v-else
+        class="flex-1 flex items-center justify-center text-sm text-muted-foreground py-12"
+      >
+        {{ tr('暂无生成结果，请检查配置并点击生成', 'No UUIDs generated yet. Check options and click Generate.') }}
       </div>
     </BaseCard>
   </div>
