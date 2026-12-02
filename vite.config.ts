@@ -109,22 +109,27 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.startsWith('\0')) {
-            return 'runtime-helpers'
-          }
           if (id.includes('?worker')) {
             return undefined
           }
-          if (id.includes('node_modules/monaco-editor') || id.includes('monaco-editor/esm/')) {
+          if (
+            id === '\0commonjsHelpers.js' ||
+            id.startsWith('\0vite/') ||
+            id.startsWith('\0plugin-vue:')
+          ) {
+            return 'runtime-helpers'
+          }
+          const normalized = id.replace(/\\/g, '/')
+          if (normalized.includes('node_modules/monaco-editor') || normalized.includes('monaco-editor/esm/')) {
             return 'monaco'
           }
-          if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) {
+          if (normalized.includes('node_modules/echarts') || normalized.includes('node_modules/zrender')) {
             return 'echarts'
           }
-          if (id.includes('node_modules/node-forge')) {
+          if (normalized.includes('node_modules/node-forge')) {
             return 'pki'
           }
-          if (id.includes('node_modules/qr-code-styling')) {
+          if (normalized.includes('node_modules/qr-code-styling')) {
             return 'qrcode'
           }
         },
