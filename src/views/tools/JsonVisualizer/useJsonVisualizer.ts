@@ -5,7 +5,22 @@ import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useThemeStore } from '@/stores/theme'
 import JSON5 from 'json5'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { TreeChart, GraphChart, SunburstChart } from 'echarts/charts'
+import { TooltipComponent, LegendComponent } from 'echarts/components'
+import { LabelLayout } from 'echarts/features'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { EChartsOption } from 'echarts'
+
+echarts.use([
+  TreeChart,
+  GraphChart,
+  SunburstChart,
+  TooltipComponent,
+  LegendComponent,
+  LabelLayout,
+  CanvasRenderer,
+])
 
 export type VisualizationType = 'tree' | 'graph' | 'sunburst'
 
@@ -21,7 +36,7 @@ export function useJsonVisualizer() {
   const inputJson = ref('')
   const error = ref('')
   const visualizationType = ref<VisualizationType>('tree')
-  const chartInstance = shallowRef<echarts.ECharts | null>(null)
+  const chartInstance = shallowRef<echarts.EChartsType | null>(null)
   const chartContainer = ref<HTMLElement | null>(null)
   const hasRenderedChart = ref(false)
 
@@ -254,7 +269,7 @@ export function useJsonVisualizer() {
   function getTreeOption(
     data: any,
     isDark: boolean
-  ): { option: echarts.EChartsOption; truncated: boolean } {
+  ): { option: EChartsOption; truncated: boolean } {
     const state = { count: 0, truncated: false }
     const treeRoot = jsonToTreeData(data, 'root', state)
     const labelColor = isDark ? '#e4e4e7' : '#18181b'
@@ -311,7 +326,7 @@ export function useJsonVisualizer() {
   function getGraphOption(
     data: any,
     isDark: boolean
-  ): { option: echarts.EChartsOption; truncated: boolean } {
+  ): { option: EChartsOption; truncated: boolean } {
     const { nodes, links, truncated } = jsonToGraphData(data, 'root')
     const maxDepth = nodes.length > 0 ? Math.max(...nodes.map((n) => n.category || 0)) : 0
     const categories = Array.from({ length: maxDepth + 1 }, (_, i) => ({
@@ -376,7 +391,7 @@ export function useJsonVisualizer() {
   function getSunburstOption(
     data: any,
     isDark: boolean
-  ): { option: echarts.EChartsOption; truncated: boolean } {
+  ): { option: EChartsOption; truncated: boolean } {
     const state = { count: 0, truncated: false }
     const rootNode = jsonToSunburstData(data, 'root', state)
     const borderColor = isDark ? '#09090b' : '#ffffff'
@@ -459,7 +474,7 @@ export function useJsonVisualizer() {
         isDark ? 'dark' : undefined
       )
 
-      let built: { option: echarts.EChartsOption; truncated: boolean }
+      let built: { option: EChartsOption; truncated: boolean }
       switch (visualizationType.value) {
         case 'graph':
           built = getGraphOption(parsed, isDark)

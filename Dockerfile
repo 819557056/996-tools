@@ -1,7 +1,8 @@
 FROM node:22-alpine AS build-stage
-# Set environment variables for non-interactive npm installs
+# Set environment variables for non-interactive npm installs and V8 heap limit
 ENV NPM_CONFIG_LOGLEVEL warn
 ENV CI true
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 WORKDIR /app
 
 # Install pnpm
