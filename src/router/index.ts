@@ -114,6 +114,11 @@ const router = createRouter({
           component: () => import('../views/tools/CertificateViewer/index.vue'),
         },
         {
+          path: '/tools/certificate-gm-check',
+          name: 'certificate-gm-check',
+          component: () => import('../views/tools/CertificateGmCheck/index.vue'),
+        },
+        {
           path: '/tools/sm2-tool',
           name: 'sm2-tool',
           component: () => import('../views/tools/Sm2Tool/index.vue'),

@@ -203,6 +203,17 @@
             <div class="text-muted-foreground text-xs mt-0.5">
               {{ formatDate(certificateInfo.validTo) }} 到期
             </div>
+            <div class="mt-1.5 flex sm:justify-end">
+              <BaseButton
+                variant="outline"
+                size="sm"
+                type="button"
+                @click="openInGmChecker"
+              >
+                <ShieldCheck class="mr-1.5 h-3.5 w-3.5 text-primary" />
+                国密合规检测
+              </BaseButton>
+            </div>
           </div>
         </div>
 
@@ -699,6 +710,7 @@ import {
   Clipboard,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-vue-next'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -735,6 +747,7 @@ const {
   clearAll,
   copyText,
   formatDate,
+  openInGmChecker,
   selectedIndustry,
   industryOptions,
 } = useCertificateViewer()

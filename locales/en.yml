@@ -407,6 +407,10 @@ tools:
     output: 'Output'
     action: 'Execute'
 
+  certificate-gm-check:
+    title: 'GM/T 0015 Certificate Check'
+    description: 'Validate Root CA, Sub CA, User, Server, and End-Entity SM2 certificates against GM/T 0015-2023'
+
   sm2Encrypt:
     title: 'SM2 Encrypt / Decrypt'
     description: 'SM2 public-key encryption & decryption supporting C1C3C2 / C1C2C3 and ASN.1 DER'

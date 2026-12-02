@@ -10,6 +10,7 @@
     "create-tool": "node scripts/create-tool.js",
     "test:crypto": "node --experimental-strip-types --test tests/crypto-material.test.mjs tests/crypto-workflows.test.mjs tests/sm3-stream.test.mjs",
     "test:pki": "node --test tests/local-pki.test.mjs tests/pki-key-import.test.mjs",
+    "test:cert-gm": "node --test tests/certificate-gm-check.test.mjs tests/certificate-viewer.test.mjs",
     "test:ssl": "node --test tests/ssl-certificate.test.mjs",
     "test:ssl:bundle": "node --test tests/ssl-worker-bundle.test.mjs",
     "test:pki:interop": "node --test tests/pki-sm2-interop.test.mjs",

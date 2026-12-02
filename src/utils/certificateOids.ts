@@ -95,7 +95,18 @@ export const STANDARD_OID_NAMES: Record<string, string> = {
     '1.3.6.1.5.5.7.1.24': 'TLS 特性 (TLS Feature / OCSP Must-Staple)',
     '1.3.6.1.5.5.7.48.1': 'OCSP 在线证书状态协议',
     '1.3.6.1.5.5.7.48.2': 'CA 签发者证书 (CA Issuers)',
+    '1.3.6.1.5.5.7.48.5': 'CA 证书存储库 (CA Repository)',
     '1.3.6.1.5.5.7.48.1.5': 'OCSP 不检查吊销 (OCSP No Check)',
+
+    // GM/T 0015 国密实体标识标准扩展 OID
+    '1.2.156.10260.4.1.1': '个人身份标识码 (IdentifyCardNumber)',
+    '1.2.156.10260.4.1.1.1': '个人居民身份证号码 (residenterCardNumber)',
+    '1.2.156.10260.4.1.1.2': '个人护照号码 (passportNumber)',
+    '1.2.156.10260.4.1.2': '个人社会保险号 (InsuranceNumber)',
+    '1.2.156.10260.4.1.3': '企业工商注册号 (ICRegistrationNumber)',
+    '1.2.156.10260.4.1.4': '企业组织机构代码 (OrganizationCode)',
+    '1.2.156.10260.4.1.5': '企业税号 (TaxationNumber)',
+    '1.2.156.10260.4.4': '统一社会信用代码 (UniformSocialCreditIdentifier)',
     '1.3.6.1.5.5.7.2.1': '证书策略声明 URI (CPS)',
     '1.3.6.1.5.5.7.2.2': '用户通知 (User Notice)',
     '1.3.6.1.4.1.11129.2.4.2': 'SCT 列表 (Signed Certificate Timestamp List)',

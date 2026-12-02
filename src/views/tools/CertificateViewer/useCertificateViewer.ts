@@ -1,5 +1,10 @@
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
+import {
+  setCertHandoffPem,
+  consumeCertHandoffPem,
+} from '../CertificateGmCheck/useCertificateGmCheck'
 import {
   parseCertificate,
   parseCertificateFromFile,
@@ -69,6 +74,7 @@ ZMKePoICY3glevBm
 
 export function useCertificateViewer() {
   const { toast } = useToast()
+  const router = useRouter()
   let uploadVersion = 0
 
   // State
@@ -459,6 +465,27 @@ export function useCertificateViewer() {
     })
   }
 
+  const openInGmChecker = () => {
+    if (!certificateInfo.value?.raw.pem) return
+    setCertHandoffPem(certificateInfo.value.raw.pem)
+    void router.push('/tools/certificate-gm-check')
+  }
+
+  onMounted(() => {
+    const handoffPem = consumeCertHandoffPem()
+    if (handoffPem) {
+      inputMode.value = 'text'
+      fileName.value = ''
+      input.value = handoffPem
+      try {
+        certificateInfo.value = parseCertificate(handoffPem, selectedIndustry.value)
+        showInput.value = false
+      } catch (e: any) {
+        errorMessage.value = e?.message || String(e)
+      }
+    }
+  })
+
   return {
     input,
     inputMode,
@@ -489,6 +516,7 @@ export function useCertificateViewer() {
     clearAll,
     copyText,
     formatDate,
+    openInGmChecker,
     selectedIndustry,
     industryOptions: INDUSTRY_OPTIONS,
   }

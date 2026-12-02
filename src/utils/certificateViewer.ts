@@ -1392,6 +1392,42 @@ function parseNetscapeCertTypeBlock(block: asn1js.BaseBlock): {
   };
 }
 
+function parseGmIdentifyCodeBlock(block: asn1js.BaseBlock): {
+  value: string;
+  summary: string;
+  fields: CertificateExtensionField[];
+} | null {
+  if (block.idBlock.tagClass === 3) {
+    const tag = block.idBlock.tagNumber;
+    const raw = getValueHexBytes(block);
+    const inner = getChildren(block)[0] ?? decodeStrictDer(raw);
+    const text =
+      (inner ? decodeAsn1StringBlock(inner) : null) ??
+      tryDecodeReadableText(raw, false) ??
+      formatHexBytes(raw);
+    const labelMap: Record<number, string> = {
+      0: '身份证号码 (residenterCardNumber)',
+      1: '军官证号码 (militaryOfficerCardNumber)',
+      2: '护照号码 (passportNumber)',
+    };
+    const label = labelMap[tag] || `身份标识 [${tag}]`;
+    return {
+      value: `${label}: ${text}`,
+      summary: `${label.split(' (')[0]}: ${text}`,
+      fields: [{ label, value: text, mono: true }],
+    };
+  }
+  const str = decodeAsn1StringBlock(block);
+  if (str !== null) {
+    return {
+      value: str,
+      summary: str,
+      fields: [{ label: `身份标识码 (${getTagLabel(block)})`, value: str, mono: true }],
+    };
+  }
+  return null;
+}
+
 function parseExtension(
   oid: string,
   critical: boolean,
@@ -1468,6 +1504,9 @@ function parseExtension(
           break;
         case '2.16.840.1.113730.1.1':
           parsed = parseNetscapeCertTypeBlock(valueBlock);
+          break;
+        case '1.2.156.10260.4.1.1':
+          parsed = parseGmIdentifyCodeBlock(valueBlock);
           break;
         case '2.5.29.36':
         case '2.5.29.54':

@@ -30,6 +30,7 @@ export const toolsData: ToolsData = {
   ...Object.fromEntries(localPkiTools.map(tool => [tool.key, { key: tool.key, label: tool.title, i18nKey: `tools.${tool.key}`, description: tool.description, badges: ['Local'], category: 'pki', path: `/tools/${tool.mode}`, icon: tool.icon, isNew: true }])),
   fileDigest: {"key":"fileDigest","label":"文件摘要","i18nKey":"tools.fileDigest","description":"本地分块计算 MD5、SHA-1、SHA-256 和 SM3","badges":["Local"],"category":"Encryption_Tools","path":"/tools/file-digest","icon":"Hash","isNew":true},
   oidExplorer: {"key":"oidExplorer","label":"OID 查询","i18nKey":"tools.oidExplorer","description":"按 OID、名称、分类查找并查看上级节点","badges":["Local"],"category":"pki","path":"/tools/oid-explorer","icon":"Search","isNew":true},
+  certificateGmCheck: { key: 'certificateGmCheck', label: '证书国密检测', i18nKey: 'tools.certificate-gm-check', description: '依据 GM/T 0015-2023 检测根 CA、下级 CA、用户、服务器及终端双证书合规性', badges: ['GM/T 0015', 'SM2', 'SM3', '合规检测'], category: 'pki', path: '/tools/certificate-gm-check', icon: 'Shield', isNew: true },
   transcoding: {
     key: "transcoding",
     label: "编码转换",

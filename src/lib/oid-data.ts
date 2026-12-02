@@ -607,6 +607,60 @@ export const oidEntries = [
     "category": "PKIX 用途和访问方法（RFC 5280）"
   },
   {
+    "oid": "1.3.6.1.5.5.7.48.5",
+    "name": "id-ad-caRepository",
+    "description": "CA 证书存储库访问地址（GM/T 0015 subjectInfoAccess）",
+    "category": "PKIX 用途和访问方法（RFC 5280）"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.1",
+    "name": "id-IdentifyCode",
+    "description": "GM/T 0015 个人身份标识码（身份证/军官证/护照）",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.1.1",
+    "name": "residenterCardNumber",
+    "description": "GM/T 0015-2023 个人居民身份证号码",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.1.2",
+    "name": "passportNumber",
+    "description": "GM/T 0015-2023 个人护照号码",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.2",
+    "name": "ID-InsuranceNumber",
+    "description": "GM/T 0015 个人社会保险号",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.3",
+    "name": "ID-ICRegistrationNumber",
+    "description": "GM/T 0015 企业工商注册号",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.4",
+    "name": "ID-OrganizationCode",
+    "description": "GM/T 0015 企业组织机构代码",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.1.5",
+    "name": "ID-TaxationNumber",
+    "description": "GM/T 0015 企业税号",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
+    "oid": "1.2.156.10260.4.4",
+    "name": "ID-UniformSocialCreditIdentifier",
+    "description": "GM/T 0015-2023 统一社会信用代码",
+    "category": "GM/T 0015 国密证书扩展"
+  },
+  {
     "oid": "1.3.6.1.5.5.7.3.1",
     "name": "serverAuth",
     "description": "TLS 服务器身份验证",
