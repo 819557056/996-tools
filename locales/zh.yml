@@ -411,6 +411,10 @@ tools:
     title: '证书国密检测'
     description: '依据 GM/T 0015-2023 附录 A~C 检测根 CA、下级 CA、用户、服务器及终端双证书合规性'
 
+  p7b-builder:
+    title: 'P7B 证书包制作'
+    description: '上传或粘贴多张证书（CA + 用户、根 CA + 子 CA + 用户等）合成与解析 P7B / PKCS#7 证书包'
+
   sm2Encrypt:
     title: 'SM2 加解密'
     description: 'SM2 公钥加密与私钥解密工具，支持 C1C3C2 / C1C2C3 及 ASN.1 DER 格式'

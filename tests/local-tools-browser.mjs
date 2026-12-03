@@ -25,7 +25,7 @@ try {
   await page.goto(origin)
   await main.waitFor()
   const links = await page.locator('aside nav a[href^="/tools/"]').evaluateAll(elements => [...new Set(elements.map(element => element.getAttribute('href')))])
-  assert.equal(links.length, 38)
+  assert.equal(links.length, 39)
   for (const path of ['ofd-seal', 'signature-debugger', 'seal-generator']) {
     assert.equal(links.includes('/tools/' + path), false)
     await page.goto(origin + '/tools/' + path)
@@ -36,7 +36,7 @@ try {
   assert.equal(await page.getByText(/OFD 签章验签|OFD 签章诊断|电子印章制作|Java 服务处理/).count(), 0)
   console.log('PASS: 37 local tools; removed entries, legacy redirects and favorite migration')
 
-  for (const path of ['pdf-verify', 'offline-revocation', 'self-signed-certificate', 'file-digest', 'oid-explorer', 'certificate-gm-check']) {
+  for (const path of ['pdf-verify', 'offline-revocation', 'self-signed-certificate', 'file-digest', 'oid-explorer', 'certificate-gm-check', 'p7b']) {
     await goto(path)
     assert.equal(await main.getByText(/^(eseal|localTools|tools)\./).count(), 0)
   }
@@ -75,7 +75,7 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.evaluate(() => { localStorage.setItem('theme', 'dark'); localStorage.setItem('locale', 'en') })
-  for (const path of ['pdf-verify', 'offline-revocation', 'self-signed-certificate', 'file-digest', 'oid-explorer', 'certificate-gm-check']) {
+  for (const path of ['pdf-verify', 'offline-revocation', 'self-signed-certificate', 'file-digest', 'oid-explorer', 'certificate-gm-check', 'p7b']) {
     await goto(path)
     assert.equal(await page.locator('html').getAttribute('class'), 'dark')
     assert.ok(await main.evaluate(element => element.scrollWidth <= window.innerWidth + 1))

@@ -411,6 +411,10 @@ tools:
     title: 'GM/T 0015 Certificate Check'
     description: 'Validate Root CA, Sub CA, User, Server, and End-Entity SM2 certificates against GM/T 0015-2023'
 
+  p7b-builder:
+    title: 'P7B / PKCS#7 Bundle'
+    description: 'Build and inspect P7B / PKCS#7 certificate bundles from multiple certificates (CA + User, Root + Sub CA + User, etc.)'
+
   sm2Encrypt:
     title: 'SM2 Encrypt / Decrypt'
     description: 'SM2 public-key encryption & decryption supporting C1C3C2 / C1C2C3 and ASN.1 DER'
