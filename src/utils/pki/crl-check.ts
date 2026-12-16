@@ -12,7 +12,6 @@ import {
   der,
   generateIdentity,
   inspectSubject,
-  name,
   pem,
   readDsaSignature,
   schema,
@@ -530,7 +529,7 @@ function parseFastCrl(crlText: string, crlBytes?: Uint8Array): ParsedFastCrl {
   })
   const sigValSchema = schema(bytes.subarray(sigValTlv.start, sigValTlv.end))
   if (!(sigValSchema instanceof a.BitString)) {
-    fail('无效的 CRL 签名 BIT STRING', 'Invalid CRL signature BIT STRING')
+    return fail('无效的 CRL 签名 BIT STRING', 'Invalid CRL signature BIT STRING')
   }
 
   let cursor = tbsTlv.valueStart
