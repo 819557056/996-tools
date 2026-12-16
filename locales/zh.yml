@@ -108,7 +108,7 @@ tools:
     description: 离线检查签名、有效期、CA 约束及指定信任根
   certificateVerify:
     title: 证书验签
-    description: 验证证书签名，或使用证书公钥验证数据签名
+    description: 验证证书签名、数据签名或 SDF 日志中的 SM2 签名
   certificateEncrypt:
     title: 证书加密
     description: 使用 RSA / SM2 证书公钥加密，使用对应私钥解密

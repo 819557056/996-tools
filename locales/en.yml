@@ -108,7 +108,7 @@ tools:
     description: Check signatures, validity, CA constraints and explicit trust anchors offline
   certificateVerify:
     title: Certificate Signature Verification
-    description: Verify certificate signatures or data signatures using certificate keys
+    description: Verify certificate signatures, data signatures, or SM2 signatures in SDF traces
   certificateEncrypt:
     title: Certificate Encryption
     description: Encrypt using RSA / SM2 certificate keys and decrypt using private keys

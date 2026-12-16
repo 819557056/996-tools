@@ -121,6 +121,21 @@ try {
   await run('验证'); assert.match(await main.getByRole('status').innerText(), /验证通过/)
   await main.getByRole('textbox', { name: '证书', exact: true }).fill('invalid')
   assert.equal(await main.getByRole('status').count(), 0)
+  const verifyOperation = main.getByLabel('操作', { exact: true })
+  await verifyOperation.selectOption('data')
+  await main.getByLabel(/使用原文文件/).check()
+  await main.getByLabel('原文文件', { exact: true }).setInputFiles({
+    name: 'oversized.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
+  })
+  const verifyButton = main.getByRole('button', { name: '验证', exact: true })
+  await verifyButton.click()
+  await main.getByRole('alert').filter({ hasText: '原文文件不能超过 20 MB' }).waitFor()
+  await verifyOperation.selectOption('sdf-log')
+  assert.ok(await verifyButton.isDisabled())
+  assert.equal(await main.getByRole('textbox', { name: '证书', exact: true }).count(), 0)
+  await main.getByRole('textbox', { name: 'SDF 验签日志', exact: true }).fill('SDF_ExternalVerify_ECC')
+  await verifyButton.click()
+  await main.getByRole('alert').filter({ hasText: '日志缺少 pucPublicKey' }).waitFor()
   await goto('certificate-chain')
   assert.equal(await main.getByLabel('选择 证书 文件', { exact: true }).count(), 1)
   assert.equal(await main.getByLabel('选择 中间证书 文件', { exact: true }).count(), 1)
@@ -171,7 +186,7 @@ try {
   await main.getByLabel('操作', { exact: true }).selectOption('open')
   assert.equal(await main.getByRole('textbox', { name: '私钥', exact: true }).inputValue(), '')
   // The separate binary ciphertext importer must obey the same lifecycle boundary.
-  await delayedImport(main.getByLabel('导入二进制文件', { exact: true }), {
+  await delayedImport(main.getByLabel('从文件导入', { exact: true }), {
     name: 'delayed-envelope.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2, 3, 4]),
   }, () => main.getByLabel('操作', { exact: true }).selectOption('create'))
   await main.getByLabel('操作', { exact: true }).selectOption('open')

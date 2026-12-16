@@ -18,7 +18,7 @@ const props = defineProps<{ mode: PkiMode }>()
 const { locale } = useI18n()
 const tr = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
 const tool = computed(() => localPkiTools.find(item => item.mode === props.mode)!)
-const fresh = (): PkiInput => ({ mode: props.mode, action: 'create', algorithm: 'SM2', rsaBits: 2048, commonName: '', organization: '', country: 'CN', sans: '', ca: false, days: 365, privateKey: '', privateKeyPassword: '', cert: '', issuer: '', roots: '', intermediates: '', csr: '', password: '', alias: 'signer', content: new Uint8Array(), encoded: '', encoding: 'auto', signatureMode: 'SM2', userId: '1234567812345678' })
+const fresh = (): PkiInput => ({ mode: props.mode, action: 'create', algorithm: 'SM2', rsaBits: 2048, commonName: '', organization: '', country: 'CN', sans: '', ca: false, days: 365, privateKey: '', privateKeyPassword: '', cert: '', issuer: '', roots: '', intermediates: '', csr: '', password: '', alias: 'signer', content: new Uint8Array(), encoded: '', encoding: 'auto', signatureMode: 'SM2', userId: '1234567812345678', sdfLog: '' })
 const form = reactive(fresh()), busy = ref(false), error = ref(''), result = ref<PkiResult>(), contentText = ref(''), contentFile = ref<File>(), useFile = ref(false)
 const inputEpoch = ref(0)
 const readingCsr = ref(false), readingCert = ref(false), readingIntermediates = ref(false), readingRoots = ref(false)
@@ -30,7 +30,8 @@ const panelDragging = ref(false)
 const createMode = computed(() => ['csr-create', 'self-signed-certificate'].includes(props.mode))
 const cipherMode = computed(() => ['certificate-encrypt', 'certificate-envelope'].includes(props.mode))
 const chainMode = computed(() => props.mode === 'certificate-chain')
-const needCert = computed(() => !['csr-create', 'csr-parse', 'self-signed-certificate'].includes(props.mode) && !(props.mode === 'certificate-encrypt' && form.action === 'open'))
+const sdfMode = computed(() => props.mode === 'certificate-verify' && form.action === 'sdf-log')
+const needCert = computed(() => !sdfMode.value && !['csr-create', 'csr-parse', 'self-signed-certificate'].includes(props.mode) && !(props.mode === 'certificate-encrypt' && form.action === 'open'))
 const needKey = computed(() => createMode.value || props.mode === 'pkcs12-create' || cipherMode.value && form.action === 'open')
 const needContent = computed(() => cipherMode.value && form.action === 'create' || props.mode === 'certificate-verify' && form.action === 'data')
 const needEncoded = computed(() => cipherMode.value && form.action === 'open' || props.mode === 'certificate-verify' && form.action === 'data')
@@ -44,6 +45,7 @@ function reset() { chainDropVersion++; panelDragging.value = false; cancel(); in
 watch(() => props.mode, reset, { immediate: true })
 watch(() => form.action, () => { chainDropVersion++; panelDragging.value = false; cancel(); inputEpoch.value++; encodedImportVersion++; result.value = undefined; error.value = '' })
 watch(() => form.encoded, () => { encodedImportVersion++ }, { flush: 'sync' })
+watch(() => form.sdfLog, () => { if (sdfMode.value) error.value = '' })
 watch([form, contentText, contentFile, useFile], () => { result.value = undefined }, { deep: true })
 watch(readingMaterials, reading => { if (reading) { result.value = undefined; error.value = '' } }, { flush: 'sync' })
 onBeforeUnmount(reset)
@@ -169,10 +171,17 @@ async function execute() {
   const version = ++requestVersion
   try {
     if (!window.isSecureContext || !crypto.subtle) throw new Error(tr('请通过 HTTPS 或 localhost 打开此工具', 'Open this tool over HTTPS or localhost'))
-    const file = contentFile.value
-    if (needContent.value && useFile.value && !file) throw new Error(tr('请选择原文文件', 'Select a content file'))
-    if (file && file.size > MAX_CONTENT_BYTES) throw new Error(tr('原文文件不能超过 20 MB', 'Content files must not exceed 20 MB'))
-    const content = needContent.value ? useFile.value ? new Uint8Array(await file!.arrayBuffer()) : new TextEncoder().encode(contentText.value) : new Uint8Array()
+    let content = new Uint8Array()
+    if (needContent.value) {
+      if (useFile.value) {
+        const file = contentFile.value
+        if (!file) throw new Error(tr('请选择原文文件', 'Select a content file'))
+        if (file.size > MAX_CONTENT_BYTES) throw new Error(tr('原文文件不能超过 20 MB', 'Content files must not exceed 20 MB'))
+        content = new Uint8Array(await file.arrayBuffer())
+      } else {
+        content = new TextEncoder().encode(contentText.value)
+      }
+    }
     if (version !== requestVersion) return
     const input: PkiInput = { ...form, mode: props.mode, content }
     worker = new Worker(new URL('../../../workers/pki.worker.ts', import.meta.url), { type: 'module' })
@@ -230,9 +239,23 @@ async function chooseEncoded(event: Event) {
           <label v-if="cipherMode || mode === 'certificate-verify'" class="block text-sm space-y-2"><span>{{ tr('操作', 'Operation') }}</span>
             <select v-model="form.action" :aria-label="tr('操作', 'Operation')" class="tool-input">
               <template v-if="cipherMode"><option value="create">{{ tr('加密 / 制作信封', 'Encrypt / create envelope') }}</option><option value="open">{{ tr('解密 / 解开信封', 'Decrypt / open envelope') }}</option></template>
-              <template v-else><option value="certificate">{{ tr('验证证书自身签名', 'Verify certificate signature') }}</option><option value="data">{{ tr('使用证书验证数据签名', 'Verify data using a certificate') }}</option></template>
+              <template v-else>
+                <option value="certificate">{{ tr('验证证书自身签名', 'Verify certificate signature') }}</option>
+                <option value="data">{{ tr('使用证书验证数据签名', 'Verify data using a certificate') }}</option>
+                <option value="sdf-log">{{ tr('SDF 日志验签', 'Verify SDF trace signature') }}</option>
+              </template>
             </select>
           </label>
+          <div v-if="sdfMode" class="space-y-2">
+            <label class="block space-y-2 text-sm">
+              <span>{{ tr('SDF 验签日志', 'SDF verification trace') }}</span>
+              <textarea v-model="form.sdfLog" rows="14" class="tool-input font-mono text-xs" wrap="off" spellcheck="false"
+                aria-describedby="sdf-log-hint" placeholder="SDF_ExternalVerify_ECC" required />
+            </label>
+            <p id="sdf-log-hint" class="text-xs text-muted-foreground">
+              {{ tr('粘贴单次调用的完整日志，包含 pucPublicKey、pucDataInput、pucSignature。工具直接使用日志中的公钥和 32 字节摘要进行 SM2 验签。', 'Paste one complete call trace containing pucPublicKey, pucDataInput and pucSignature. SM2 verification uses the logged public key and 32-byte digest directly.') }}
+            </p>
+          </div>
           <template v-if="createMode">
             <div class="grid sm:grid-cols-2 gap-4">
               <label class="block text-sm space-y-2"><span>{{ tr('新密钥算法', 'New key algorithm') }}</span><select v-model="form.algorithm" :aria-label="tr('新密钥算法', 'New key algorithm')" class="tool-input"><option>SM2</option><option>RSA</option><option>ECDSA</option></select></label>
@@ -280,11 +303,11 @@ async function chooseEncoded(event: Event) {
             <p v-if="cipherMode" class="text-xs text-muted-foreground">{{ tr('原文最多 20 MB，密文 / 信封最多 21 MB。', 'Content: up to 20 MB; ciphertext / envelope: up to 21 MB.') }}</p>
           </template>
           <label v-if="mode === 'certificate-verify' && form.action === 'data'" class="block text-sm space-y-2"><span>{{ tr('签名算法', 'Signature algorithm') }}</span><select v-model="form.signatureMode" class="tool-input"><option value="SM2">SM2 / SM3 (DER / r||s)</option><option value="RSA-SHA256">RSA PKCS#1 v1.5 / SHA-256</option><option value="RSA-PSS-SHA256">RSA-PSS / SHA-256 (salt=32)</option><option value="ECDSA-SHA256">ECDSA / SHA-256 (DER)</option></select></label>
-          <details v-if="!cipherMode" class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('SM2 参数', 'SM2 options') }}</summary><label class="block mt-3 space-y-2"><span>SM2 userId</span><input v-model="form.userId" class="tool-input" /></label></details>
+          <details v-if="!cipherMode && !sdfMode" class="text-sm"><summary class="cursor-pointer text-muted-foreground">{{ tr('SM2 参数', 'SM2 options') }}</summary><label class="block mt-3 space-y-2"><span>SM2 userId</span><input v-model="form.userId" class="tool-input" /></label></details>
           <p v-if="mode === 'certificate-encrypt'" class="text-xs text-muted-foreground">{{ tr('RSA 使用 OAEP / SHA-256，适合短数据；SM2 输出 ASN.1 DER 密文。大文件请使用证书数字信封。', 'RSA uses OAEP / SHA-256 for short data; SM2 outputs ASN.1 DER ciphertext. Use a digital envelope for large files.') }}</p>
           <p v-if="mode === 'certificate-envelope'" class="text-xs text-muted-foreground">{{ tr('单接收者 CMS：RSA-OAEP + AES-256-CBC 或 SM2 + SM4-CBC。信封提供保密性，不包含发送者签名；解密成功不等于已验签。', 'Single-recipient CMS: RSA-OAEP + AES-256-CBC or SM2 + SM4-CBC. Envelopes provide confidentiality without a sender signature; decryption is not signature verification.') }}</p>
         </fieldset>
-        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingMaterials || (mode === 'csr-parse' && !form.csr.trim())">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
+        <div class="flex flex-wrap gap-2"><BaseButton :disabled="busy || readingMaterials || (mode === 'csr-parse' && !form.csr.trim()) || (sdfMode && !form.sdfLog.trim())">{{ busy ? tr('本地计算中…', 'Computing locally…') : actionLabel }}</BaseButton><BaseButton v-if="busy" type="button" variant="outline" @click="cancel">{{ tr('取消', 'Cancel') }}</BaseButton><BaseButton v-else type="button" variant="ghost" @click="reset">{{ tr('清空材料', 'Clear materials') }}</BaseButton></div>
         <p v-if="error" role="alert" class="text-sm text-destructive break-words">{{ error }}</p>
       </form>
       <section class="rounded-lg border bg-card p-4 md:p-5 flex flex-col gap-4 min-w-0 min-h-0 lg:overflow-y-auto lg:h-full scrollbar-thin transition-colors"
@@ -305,7 +328,8 @@ async function chooseEncoded(event: Event) {
           </p>
         </div>
         <div v-else-if="!result" class="flex-1 min-h-[180px] flex items-center justify-center rounded-lg border border-dashed p-6 text-center">
-          <p class="text-sm text-muted-foreground max-w-md">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
+          <p v-if="sdfMode" class="text-sm text-muted-foreground">{{ tr('等待验签', 'Awaiting verification') }}</p>
+          <p v-else class="text-sm text-muted-foreground max-w-md">{{ mode === 'csr-parse' ? tr('选择 CSR 文件后会自动解析并验签，也可以粘贴内容后点击「解析并验签」。', 'Choose a CSR file to inspect it automatically, or paste its contents and select Inspect and verify.') : tr('完成左侧输入后运行。结果可切换 Hex / Base64、头尾和换行，并下载原始二进制文件。', 'Run after entering your materials. Results support Hex / Base64, headers, wrapping and original binary downloads.') }}</p>
         </div>
         <template v-else>
           <p v-if="result.status !== undefined" role="status" class="font-medium" :class="result.status ? 'text-green-700 dark:text-green-400' : 'text-destructive'">{{ result.status ? tr('验证通过（仅限下列检查范围）', 'Verification passed (within the scope below)') : tr('验证未通过', 'Verification failed') }}</p>

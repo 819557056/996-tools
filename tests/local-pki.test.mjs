@@ -28,6 +28,66 @@ for (const algorithm of ['SM2', 'RSA', 'ECDSA']) {
   identities.set(algorithm, { identity, certificate })
 }
 
+function sdfTrace(point, digest, signature, { escaped = false, bits = '00010000' } = {}) {
+  const paddedPair = hex => '00'.repeat(32) + hex.slice(0, 64) + '00'.repeat(32) + hex.slice(64)
+  const continuation = escaped ? '\\' : ''
+  return [
+    [escaped ? '(SGD_UCHAR\\*)pucPublicKey' : '(SGD_UCHAR*)pucPublicKey', bits + paddedPair(point)],
+    ['pucDataInput', digest],
+    [escaped ? '(SGD_UCHAR\\*)pucSignature' : '(SGD_UCHAR*)pucSignature', paddedPair(signature)],
+  ].map(([field, hex], block) => {
+    const rows = hex.match(/.{1,32}/g).map((row, index) => {
+      const offset = (index * 16).toString(16).padStart(4, '0')
+      return `${offset}: ${row.match(/../g).join(' ').padEnd(47)}  ab ASCII${continuation}`
+    })
+    return [
+      `[2026-12-16 09:57:24.122] [pid:788737] [thread:789145][SDF_ExternalVerify_ECC] [trace]  ${continuation}`,
+      `${field}:0x7fc769ff3f00(len=${hex.length / 2}):${continuation}`,
+      ...rows,
+      `(client.cpp:${3810 + block})${continuation}`,
+    ].join('\n')
+  }).join('\n')
+}
+
+const samplePoint = 'f95bdd18be5c58281372bd19e7c6b45341f1be86cd5b30db3cfb575ce8fe7331' +
+  '399b423f17b4ebcfb2b4f9da89d16c4ebfa2ad763cc1885d9627c72ae5df7c32'
+const sampleDigest = '238aba675d4007aa142ccf2ca069a77525f1e214fdb4794a654bd1812affe3fa'
+const sampleSignature = '4578a530491b8d2f182bee2836981d602bb5a0f76f64352e4febd5d15d2319f7' +
+  '3681f63d877c6095f05e44b42b3e1478c750dee423e31d5e76a543e6b075f46b'
+const verifySdf = sdfLog => api.runPki({ mode: 'certificate-verify', action: 'sdf-log', content: new Uint8Array(), sdfLog })
+
+test('SDF verification uses the logged digest and reports a mismatch for the supplied sample', async () => {
+  const sample = sdfTrace(samplePoint, sampleDigest, sampleSignature, { escaped: true }).replaceAll('\n', '\r\n')
+  assert.equal((await verifySdf(sample)).status, false)
+
+  const { identity } = identities.get('SM2')
+  const point = api.smPublic(identity.publicInfo).slice(2)
+  const signature = sm2.doSignature([...Buffer.from(sampleDigest, 'hex')], identity.scalar, { hash: false, der: false })
+  const verified = await verifySdf(sdfTrace(point, sampleDigest, signature))
+  assert.equal(verified.status, true)
+  assert.equal(verified.details.algorithm, 'SM2')
+  assert.equal((await verifySdf(sdfTrace(point, sampleDigest, signature, { bits: '00000100' }))).status, true)
+  assert.equal((await verifySdf(sdfTrace(point, '00' + sampleDigest.slice(2), signature))).status, false)
+  assert.equal((await verifySdf(sdfTrace(point, sampleDigest, '0'.repeat(64) + signature.slice(64)))).status, false)
+
+  const generator = sm2.getPublicKeyFromPrivateKey('01').slice(2)
+  const infinitySignature = 'fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54121' + '1'.padStart(64, '0')
+  assert.equal((await verifySdf(sdfTrace(generator, sampleDigest, infinitySignature))).status, false)
+})
+
+test('SDF verification rejects invalid or ambiguous trace structures before checking the signature', async () => {
+  const log = sdfTrace(samplePoint, sampleDigest, sampleSignature)
+  await assert.rejects(() => verifySdf(log.replace('pucSignature', 'otherField')), /Missing pucSignature/)
+  await assert.rejects(() => verifySdf(log + '\n' + log), /Duplicate pucPublicKey/)
+  await assert.rejects(() => verifySdf(log.replace('len=32', 'len=31')), /pucDataInput must declare len=32/)
+  await assert.rejects(() => verifySdf(log.replace('0010:', '0011:')), /Non-contiguous hex offset/)
+  await assert.rejects(() => verifySdf(log.replace('0000: 00', '0000: gg')), /Invalid hex bytes/)
+  await assert.rejects(() => verifySdf(log.slice(0, log.lastIndexOf('\n0070:'))), /Incomplete pucSignature/)
+  await assert.rejects(() => verifySdf(log.replace('0000: 00 01 00 00 00', '0000: 00 01 00 00 01')), /zero-padded/)
+  await assert.rejects(() => verifySdf(sdfTrace(samplePoint, sampleDigest, sampleSignature, { bits: '80000000' })), /bit length of 256/)
+  await assert.rejects(() => verifySdf(sdfTrace('0'.repeat(128), sampleDigest, sampleSignature)), /not a valid SM2 curve point/)
+})
+
 for (const [algorithm, { identity, certificate }] of identities) {
   test(`${algorithm}: CSR and certificate signatures, extensions, tampering and key imports`, async () => {
     const csr = await api.createCsr(identity, { commonName: '申请人', organization: '测试机构', country: 'CN', sans: 'dns:example.test\nip:192.0.2.1' })

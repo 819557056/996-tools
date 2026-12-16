@@ -4,18 +4,27 @@ import { validateChain } from './chain'
 import { createEnvelope, createPkcs12, openEnvelope } from './containers'
 import type { PkiMode } from '../../lib/local-pki-tools'
 import { MAX_CONTENT_BYTES, MAX_ENCODED_BYTES } from './limits'
+import { verifySdfLog } from './sdf-verify'
 
 export interface PkiInput extends SubjectOptions {
-  mode: PkiMode; action: 'create' | 'open' | 'certificate' | 'data'; algorithm: Algorithm; rsaBits: number
+  mode: PkiMode; action: 'create' | 'open' | 'certificate' | 'data' | 'sdf-log'; algorithm: Algorithm; rsaBits: number
   privateKey: string; privateKeyPassword: string; cert: string; issuer: string; roots: string; intermediates: string; csr: string
   password: string; alias: string; content: Uint8Array; encoded: string; encoding: InputEncoding
   signatureMode: 'RSA-SHA256' | 'RSA-PSS-SHA256' | 'ECDSA-SHA256' | 'SM2'; userId: string
+  sdfLog: string
 }
 export interface PkiArtifact { label: string; kind: MaterialKind; hex: string; filename: string }
 export interface PkiResult { status?: boolean; details?: unknown; artifacts: PkiArtifact[]; plaintext?: string }
 export async function runPki(input: PkiInput): Promise<PkiResult> {
   if (!globalThis.crypto?.subtle) throw new Error('浏览器本地密码功能需要 HTTPS 或 localhost / HTTPS or localhost is required')
   if (input.content.byteLength > MAX_CONTENT_BYTES) throw new Error('原文不能超过 20 MB / Content must not exceed 20 MB')
+  if (input.mode === 'certificate-verify' && input.action === 'sdf-log') {
+    return {
+      status: verifySdfLog(input.sdfLog),
+      details: { algorithm: 'SM2', scope: '使用日志公钥验证 32 字节摘要签名 / Verify the 32-byte digest signature using the logged public key' },
+      artifacts: [],
+    }
+  }
   const result: PkiResult = { artifacts: [] }
   const add = (label: string, kind: MaterialKind, bytes: Uint8Array, filename: string) => result.artifacts.push({ label, kind, hex: bytesToHex(bytes), filename })
   const id = () => loadIdentity(input.privateKey, input.privateKeyPassword)
