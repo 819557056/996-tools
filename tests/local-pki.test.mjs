@@ -264,6 +264,39 @@ test('path length, issuer key usage and unknown critical constraints fail closed
   assert.equal((await api.validateChain(leaf, [], [leaf])).valid, false)
 })
 
+test('chain validation skips non-critical certificate policies and rejects unsupported constraints', async () => {
+  const { identity } = identities.get('RSA')
+  const rootKey = await api.generateIdentity('RSA')
+  const rootCert = cert(await api.createCertificate(rootKey, { commonName: 'Policy Root', ca: true }))
+  const leaf = cert(await api.createCertificate(identity, { commonName: 'Policy Leaf' }, { certificate: rootCert, identity: rootKey }))
+  const policies = new p.Extension({
+    extnID: '2.5.29.32',
+    extnValue: new p.CertificatePolicies({
+      certificatePolicies: [new p.PolicyInformation({ policyIdentifier: '1.3.6.1.4.1.32473.1' })],
+    }).toSchema().toBER(false),
+  })
+  leaf.extensions.push(policies)
+  await leaf.sign(rootKey.key, 'SHA-256')
+  assert.equal((await api.validateChain(leaf, [], [rootCert])).valid, true)
+
+  policies.critical = true
+  await leaf.sign(rootKey.key, 'SHA-256')
+  const critical = await api.validateChain(leaf, [], [rootCert])
+  assert.equal(critical.valid, false)
+  assert.match(critical.issues[0].split(' / ')[0], /关键扩展.*2\.5\.29\.32.*CN=Policy Leaf/)
+
+  policies.critical = false
+  rootCert.extensions.push(new p.Extension({
+    extnID: '2.5.29.36',
+    extnValue: new p.PolicyConstraints({ requireExplicitPolicy: 0 }).toSchema().toBER(false),
+  }))
+  await leaf.sign(rootKey.key, 'SHA-256')
+  await rootCert.sign(rootKey.key, 'SHA-256')
+  const constrained = await api.validateChain(leaf, [], [rootCert])
+  assert.equal(constrained.valid, false)
+  assert.match(constrained.issues[0].split(' / ')[0], /路径约束.*2\.5\.29\.36.*CN=Policy Root/)
+})
+
 const openssl = process.env.PKI_OPENSSL
 for (const [algorithm, { identity, certificate }] of identities) test(`${algorithm}: OpenSSL reads PFX, validates MAC and decrypts exported key`, { skip: !openssl }, async () => {
   const password = '本地-test-123'

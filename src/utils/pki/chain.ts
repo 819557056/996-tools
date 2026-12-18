@@ -8,7 +8,7 @@ function constraints(cert: p.Certificate) {
   const extension = cert.extensions?.find(ext => ext.extnID === '2.5.29.19')
   return extension ? new p.BasicConstraints({ schema: schema(extension.extnValue.valueBlock.valueHexView) }) : undefined
 }
-/** Offline, explicitly anchored path validation. Unsupported policy constraints fail closed. */
+/** Offline, explicitly anchored path validation without certificate policy evaluation. */
 export async function validateChain(leaf: p.Certificate, intermediates: p.Certificate[], roots: p.Certificate[], userId = '1234567812345678', at = new Date()) {
   if (!roots.length) throw new Error('请提供明确受信任的根证书 / Explicit trust anchors are required')
   const anchors = new Set(roots.map(fingerprint))
@@ -16,7 +16,9 @@ export async function validateChain(leaf: p.Certificate, intermediates: p.Certif
   if (pool.length > 16) throw new Error('证书链最多 16 张 / At most 16 chain certificates')
   const failures: string[] = []
   let attempts = 0
-  const supported = new Set(['2.5.29.19', '2.5.29.15', '2.5.29.17', '2.5.29.14', '2.5.29.35', '2.5.29.37'])
+  const supportedCriticalExtensions = new Set(['2.5.29.19', '2.5.29.15', '2.5.29.17', '2.5.29.14', '2.5.29.35', '2.5.29.37'])
+  // Name constraints, policy mappings, policy constraints and inhibit anyPolicy.
+  const unsupportedPathConstraints = new Set(['2.5.29.30', '2.5.29.33', '2.5.29.36', '2.5.29.54'])
   function checkPath(path: p.Certificate[]) {
     for (let i = 0; i < path.length; i++) {
       const cert = path[i]
@@ -24,7 +26,14 @@ export async function validateChain(leaf: p.Certificate, intermediates: p.Certif
       const ids = cert.extensions?.map(ext => ext.extnID) ?? []
       if (new Set(ids).size !== ids.length) throw new Error('证书包含重复扩展 / Duplicate certificate extensions')
       for (const ext of cert.extensions ?? []) {
-        if ((ext.critical && !supported.has(ext.extnID)) || ['2.5.29.30', '2.5.29.32', '2.5.29.33', '2.5.29.36', '2.5.29.54'].includes(ext.extnID)) throw new Error(`当前离线验证器不支持约束 / Unsupported constraint: ${ext.extnID}`)
+        if (unsupportedPathConstraints.has(ext.extnID)) {
+          const subject = name(cert.subject)
+          throw new Error(`当前离线验证器不支持路径约束 ${ext.extnID}（证书主体 ${subject}） / Unsupported path constraint ${ext.extnID} (certificate subject ${subject})`)
+        }
+        if (ext.critical && !supportedCriticalExtensions.has(ext.extnID)) {
+          const subject = name(cert.subject)
+          throw new Error(`当前离线验证器不支持关键扩展 ${ext.extnID}（证书主体 ${subject}） / Unsupported critical extension ${ext.extnID} (certificate subject ${subject})`)
+        }
       }
       if (i > 0) {
         const basic = constraints(cert)
@@ -58,5 +67,5 @@ export async function validateChain(leaf: p.Certificate, intermediates: p.Certif
     }
   }
   const path = await walk([leaf])
-  return { valid: !!path, path: path?.map(cert => ({ subject: name(cert.subject), issuer: name(cert.issuer), validFrom: cert.notBefore.value.toISOString(), validTo: cert.notAfter.value.toISOString() })) ?? [], issues: path ? [] : [...new Set(failures.length ? failures : ['无法连接到指定信任根 / No path to the selected trust anchor'])], revocation: '未检查 / Not checked', hostname: '未检查 / Not checked', scope: '签名、有效期、CA、KeyUsage、路径长度及显式信任锚；不支持的策略约束返回失败 / Signatures, dates, CA, KeyUsage, path length and explicit anchors; unsupported policy constraints fail' }
+  return { valid: !!path, path: path?.map(cert => ({ subject: name(cert.subject), issuer: name(cert.issuer), validFrom: cert.notBefore.value.toISOString(), validTo: cert.notAfter.value.toISOString() })) ?? [], issues: path ? [] : [...new Set(failures.length ? failures : ['无法连接到指定信任根 / No path to the selected trust anchor'])], revocation: '未检查 / Not checked', hostname: '未检查 / Not checked', scope: '检查签名、有效期、CA、KeyUsage、路径长度和指定信任锚。不评估证书策略匹配。遇到不支持的关键扩展或路径约束时验证失败。 / Checks signatures, validity, CA, KeyUsage, path length and explicit trust anchors. Certificate policy matching is outside this scope. Unsupported critical extensions or path constraints cause validation to fail.' }
 }

@@ -285,7 +285,7 @@ async function chooseEncoded(event: Event) {
           <template v-if="mode === 'certificate-chain'">
             <PkiMaterialInput ref="intermediatesInput" v-model="form.intermediates" v-model:reading="readingIntermediates" :label="tr('中间证书', 'Intermediate certificates')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der,.txt" multiple optional @imported="onChainMaterialImported" />
             <PkiMaterialInput ref="rootsInput" v-model="form.roots" v-model:reading="readingRoots" :label="tr('明确受信任的根证书', 'Explicitly trusted root certificates')" header="CERTIFICATE" file-accept=".cer,.crt,.pem,.der,.txt" multiple @imported="onChainMaterialImported" />
-            <p class="text-xs text-muted-foreground">{{ tr('验证所选信任根下的签名、有效期、CA、KeyUsage 和路径长度。不读取系统信任库，不检查吊销或主机名；不支持的策略约束会返回失败。', 'Checks signatures, validity, CA, KeyUsage and path length under your selected anchors. Does not read system trust, check revocation or hostnames; unsupported policy constraints fail.') }}</p>
+            <p class="text-xs text-muted-foreground">{{ tr('验证所选信任根下的签名、有效期、CA、KeyUsage 和路径长度。系统信任库、吊销、主机名和证书策略匹配均不在检查范围内。遇到不支持的关键扩展或路径约束时验证失败。', 'Checks signatures, validity, CA, KeyUsage and path length under your selected anchors. System trust, revocation, hostnames and certificate policy matching are outside this scope. Unsupported critical extensions or path constraints cause validation to fail.') }}</p>
           </template>
           <template v-if="mode === 'pkcs12-create'">
             <label class="block text-sm space-y-2"><span>{{ tr('别名', 'Alias') }}</span><input v-model="form.alias" required class="tool-input" /></label>
